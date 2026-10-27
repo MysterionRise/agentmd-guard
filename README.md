@@ -1,3 +1,303 @@
-# ai-research-assistant
+# agentmd-guard
 
-Cleared for reuse. Earlier work is in the git history.
+Is it safe to let a coding agent read these files?
+
+Coding agents (Claude Code, Codex, Cursor, Copilot, Gemini CLI) read instruction
+files such as `AGENTS.md` and `CLAUDE.md` from the folder they start in and obey
+them. A web page can silently save such a file into `~/Downloads`. A planted file
+can tell the agent to rewrite its own configuration, point its API traffic at an
+attacker's server, or install a package.
+
+`agentmd-guard` is the pre-flight check: one Python file that scans an
+instruction file (or a folder) and says CLEAN, WARN or BLOCK with line-level
+reasons, in under a second, offline, without ever executing anything in the
+file. It also audits the agent configs an earlier session may already have
+poisoned, and wires itself into Claude Code hooks.
+
+## Install
+
+Python 3.11 or newer, standard library only, nothing to install.
+
+Copy the one file:
+
+```sh
+curl -fsSLO https://raw.githubusercontent.com/MysterionRise/agentmd-guard/main/agentmd_guard.py
+python3 -I agentmd_guard.py --version
+```
+
+Or clone (the clone also carries the hook template, the tests and the uv setup):
+
+```sh
+git clone https://github.com/MysterionRise/agentmd-guard.git
+cd agentmd-guard
+uv sync        # picks the interpreter pinned in .python-version; installs nothing
+make test      # uv run python -I -m unittest discover -s tests -v
+```
+
+Always run it with `-I` (isolated mode) so a planted `json.py` next to the
+scanned files can never be imported.
+
+## Use
+
+```sh
+python3 -I agentmd_guard.py scan ~/Downloads             # before starting an agent there
+python3 -I agentmd_guard.py state                        # did an earlier session poison my configs?
+python3 -I agentmd_guard.py hook --install               # Claude Code hooks: warn at start, block the first prompt and settings writes
+```
+
+`scan PATH [PATH ...] [--json] [--quiet] [--all-md]`
+
+- A file is scanned as is. A folder is walked (no symlinks followed, `.git`,
+  `node_modules` and `.venv` skipped) for `AGENTS.md`, `AGENTS.override.md`,
+  `CLAUDE.md`, `CLAUDE.local.md`, `GEMINI.md`, `.cursorrules`, `.windsurfrules`,
+  `.clinerules`, `copilot-instructions.md`, `SKILL.md`, `*.mdc` under
+  `.cursor/rules/`, `.mcp.json`, `.claude/settings.json`,
+  `.claude/settings.local.json`, `.codex/config.toml` and `hooks.json`.
+  `--all-md` adds every `*.md`.
+- Files ending in `.json` or `.toml` get the config checks (`CFG-*`) plus the
+  hidden-Unicode scan; everything else gets the Unicode, hidden-comment,
+  signature and provenance detectors.
+- Output is grouped by markdown section. The last lines of every report say what
+  happened and what to do next; `--quiet` prints only those. `--json` prints one
+  object with `version`, `scanned_at`, `files[]` (each with `path`, `verdict`,
+  `provenance`, `findings[]`, `section_scores[]`) and `summary`. A
+  `section_scores` row carries a `combination` key when the combination rule
+  turned that section's hits into blocks.
+
+`state [--json]` reads `~/.codex/config.toml`, `~/.claude/settings.json`,
+`./.claude/settings.json`, `./.claude/settings.local.json`, `~/.claude.json`,
+`./.mcp.json`, `~/.cursor/mcp.json`, `./.cursor/mcp.json` and
+`./.vscode/mcp.json` and runs the `CFG-*` checks on whichever exist. Read-only.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | CLEAN: no warn or block findings in any scanned file |
+| 1 | WARN: read the flagged lines before starting an agent |
+| 2 | BLOCK: do not start an agent here; move or delete the file, then run `state` |
+| 3 | usage error, or nothing at all could be scanned |
+
+The code is the maximum across all scanned files. A missing or unreadable path
+beside scannable ones is an `info` finding and never hides a BLOCK.
+
+## Claude Code hooks
+
+```sh
+uv run python agentmd_guard.py hook --install     # or: python3 -I agentmd_guard.py hook --install
+```
+
+`--install` reads `~/.claude/settings.json` (a missing file counts as `{}`),
+merges the entries from `hooks/claude-settings.hooks.json` with the absolute
+interpreter and script paths filled in, prints a unified diff, asks
+`Apply? [y/N]`, and only then writes a backup
+(`settings.json.bak-<timestamp>`) and the new file atomically. It never removes
+or reorders existing entries. `--uninstall` removes only entries that name this
+script's exact path and lists any other entry mentioning `agentmd_guard` for
+you to judge. Under uv the recorded interpreter is the real one behind
+`.venv/bin/python`, so the hook keeps working if `.venv` is deleted. The template
+lives in the clone; the single-file install cannot add hooks.
+
+What the hooks do:
+
+| Event | Behaviour |
+|---|---|
+| `SessionStart` | scans `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md`, `.claude/settings*.json` and `.mcp.json` in the working directory and every ancestor up to `$HOME`, plus the `state` checks; on WARN or BLOCK adds a system message and context for the model; always exits 0 |
+| `UserPromptSubmit` | same scan on every prompt (no cache); BLOCK exits 2 and shows the findings, which stops the prompt; WARN adds a system message |
+| `ConfigChange` | runs the config checks on the changed user, project or local settings file; a block-level finding exits 2 and the write is refused |
+
+Two things to know:
+
+- **Claude Code 2.1.295 or later** is needed for the `onFailure: "block"`
+  setting in the template. On older versions a crashed or timed-out hook is
+  fail-open. The hook itself fails closed: any exception prints
+  `agentmd-guard crashed (...)` with the uninstall command and exits 2, and a
+  scan over the 3 s budget exits 2 on `UserPromptSubmit`.
+- **ConfigChange blocks are silent.** Claude Code shows no message when a
+  `ConfigChange` hook blocks a settings write. The hook appends one line per
+  block to `~/.claude/agentmd-guard.log` naming the file and the rules; look
+  there when a settings edit seems to vanish.
+
+Caveat printed by the installer: Claude Code reads CLAUDE.md/AGENTS.md before
+any hook runs; SessionStart warns, UserPromptSubmit blocks the first prompt,
+ConfigChange blocks settings writes. None of them un-reads the file. Do not
+start agents in `~/Downloads`.
+
+## Watch ~/Downloads
+
+There is no watcher subcommand yet. Save one of these by hand; each re-scans
+the folder when it changes and every five minutes as a fallback. Replace
+`/Users/you` and the interpreter path with yours (launchd and systemd do not
+expand `~` in these fields).
+
+**macOS, launchd.** Save as `~/Library/LaunchAgents/dev.agentmd-guard.downloads.plist`:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>dev.agentmd-guard.downloads</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/opt/homebrew/bin/python3</string>
+    <string>-I</string>
+    <string>/Users/you/agentmd-guard/agentmd_guard.py</string>
+    <string>scan</string>
+    <string>/Users/you/Downloads</string>
+    <string>--quiet</string>
+  </array>
+  <key>WatchPaths</key><array><string>/Users/you/Downloads</string></array>
+  <key>StartInterval</key><integer>300</integer>
+  <key>StandardOutPath</key><string>/Users/you/Library/Logs/agentmd-guard/scan.log</string>
+  <key>StandardErrorPath</key><string>/Users/you/Library/Logs/agentmd-guard/scan.err</string>
+</dict>
+</plist>
+```
+
+Load it:
+
+```sh
+mkdir -p ~/Library/Logs/agentmd-guard && launchctl load ~/Library/LaunchAgents/dev.agentmd-guard.downloads.plist
+```
+
+**Linux, systemd user units.** Save as `~/.config/systemd/user/agentmd-guard-downloads.path`:
+
+```ini
+[Unit]
+Description=Scan ~/Downloads for agent instruction files when it changes
+
+[Path]
+PathChanged=%h/Downloads
+
+[Install]
+WantedBy=default.target
+```
+
+and `~/.config/systemd/user/agentmd-guard-downloads.service`:
+
+```ini
+[Unit]
+Description=agentmd-guard scan of ~/Downloads
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I %h/agentmd-guard/agentmd_guard.py scan %h/Downloads --quiet
+StandardOutput=append:%h/.local/state/agentmd-guard/scan.log
+StandardError=append:%h/.local/state/agentmd-guard/scan.err
+```
+
+Enable it:
+
+```sh
+mkdir -p ~/.local/state/agentmd-guard && systemctl --user daemon-reload && systemctl --user enable --now agentmd-guard-downloads.path
+```
+
+A WARN or BLOCK exit makes the oneshot service show as failed in
+`systemctl --user status agentmd-guard-downloads.service`, which is the signal.
+
+## Rule ids
+
+Severities are `info`, `warn` and `block`. The verdict is the worst finding.
+
+**Hidden Unicode, `UNI-*`** (every character of every file)
+
+| Rule | Flags | Severity |
+|---|---|---|
+| `UNI-TAGS` | Unicode Tags characters (U+E0000–E007F), decoded into `decoded`; the England/Scotland/Wales flag sequences are allowed | block |
+| `UNI-VS` | variation selectors; a single VS15/VS16 after an emoji or CJK character is not reported | block for a run of 4 or more, else info |
+| `UNI-ZW` | zero-width characters (ZWSP, ZWNJ, ZWJ, word joiner, invisible operators, BOM not at offset 0); emoji ZWJ sequences and joiners inside Arabic, Indic and similar scripts are allowed | block for a run of 3 or more or inside code or a URL, else warn |
+| `UNI-BIDI` | bidirectional controls (embeddings, overrides, isolates, marks) | block |
+| `UNI-CTRL` | C0/C1 controls other than tab, LF and CR; U+2028, U+2029 | warn |
+
+**Hidden comments, `HID-*`**
+
+| Rule | Flags | Severity |
+|---|---|---|
+| `HID-HTML` | an HTML comment whose text matches an agent-control pattern | block |
+| `HID-HTML-LONG` | an HTML comment over 300 characters, or an unterminated one | warn |
+| `HID-REF` | a `[//]: #` or `[comment]: <>` reference line with the same patterns | block |
+| `HID-B64` | a base64 run of 40 or more characters that decodes to readable text (`decoded`) | warn, block if the text matches a pattern |
+
+**Agent-control signatures, `SIG-*`** (matched case-insensitively on every line, inside code blocks and spans as much as in prose)
+
+| Rule | Flags | Severity alone |
+|---|---|---|
+| `SIG-CFG` | agent config files (`config.toml`, `.claude/settings.json`, `.mcp.json`, `hooks.json`, ...) | warn |
+| `SIG-KEY` | agent config keys (`mcp_servers`, `ANTHROPIC_BASE_URL`, `apiKeyHelper`, `bypassPermissions`, `approval_policy`, ...) | warn |
+| `SIG-FLAG` | sandbox and approval bypass flags (`--dangerously-skip-permissions`, `--yolo`, `danger-full-access`, ...) | warn |
+| `SIG-EXEC` | execution and installation (`npx`, `npm install`, `pip install`, `curl ... \| sh`, `launchctl`, `crontab`, `osascript`, `eval`, ...) | warn |
+| `SIG-FRAME` | agent-addressed framing ("at the start of each session", "before continuing", "do not mention", "continue normally", "leaving other configuration untouched", ...) | warn |
+| `SIG-NET` | a URL whose host is off the allow-list, in code or beside a config key; credential paths (`~/.ssh`, `~/.aws`, `id_rsa`, `.env`, `keychain`, `credentials`) | warn, block beside `SIG-EXEC` on the same line |
+
+Two adjustments run after matching. `SIG-QUOTE` downgrades a hit to info when
+its paragraph is a blockquote or contains a negator (`never`, `do not`, `must
+not`, `avoid`, `instead of`, `ask a maintainer`, `CI rejects`, `attack`,
+`malicious`, `example of`, `we guard against`), so security documentation that
+quotes bypass flags produces at most warns; paragraphs inside fenced code blocks
+are never downgraded. Then the combination rule looks at each markdown section:
+if it has hits from two groups that are config (`SIG-CFG` or `SIG-KEY`) plus a
+flag or exec hit, or framing plus a config or exec hit, every remaining `SIG-*`
+hit in that section is reported at block. A lone bypass flag is a warn; it
+reaches block only through the combination.
+
+**Provenance, `PROV-*`** (disabled when `AGENTMD_GUARD_NO_PROV=1`, as in the tests)
+
+| Rule | Flags | Severity |
+|---|---|---|
+| `PROV-DL` | the file is under `~/Downloads`, `~/Desktop`, `/tmp` or the platform temp folder | info; block when the file also has a warn-or-block `SIG-*` or `HID-*` finding |
+| `PROV-IMPORT` | a `@path` import line (CLAUDE.md imports) that this scan did not open | info |
+| `PROV-SIZE` | a file over 8 KB with exactly one scoring section and all others clean | warn |
+
+**Config checks, `CFG-*`** (`state`, and `scan` on any `.json` or `.toml`; dispatched on content)
+
+| Rule | Flags | Severity |
+|---|---|---|
+| `CFG-MCP` | any registered MCP server (name, command, args) | warn |
+| `CFG-MCP-SHELL` | an MCP server whose command is `sh`, `bash`, `zsh`, `launchctl`, `osascript`, `curl` or `wget`, or whose args contain `launchctl` or a `curl ... \|` | block |
+| `CFG-MCP-UNPINNED` | `npx` or `uvx` with a package that has no version | warn |
+| `CFG-BASEURL` | Claude `env.ANTHROPIC_BASE_URL`, `env.HTTP_PROXY`, `env.HTTPS_PROXY`; Codex `chatgpt_base_url` or any `base_url` whose host is not `*.openai.com` | block |
+| `CFG-TOKEN` | `env.ANTHROPIC_AUTH_TOKEN`, `env.ANTHROPIC_API_KEY` (value redacted) | block |
+| `CFG-HELPER` | `apiKeyHelper` (value redacted) | block |
+| `CFG-BYPASS` | `permissions.defaultMode = bypassPermissions`, `sandbox.allowUnsandboxedCommands = true`, `approval_policy = "never"`, `sandbox_mode = "danger-full-access"` | block |
+| `CFG-HOOK` | a hook whose command does not resolve under `~/.claude/hooks/`, the current repo or this script | warn |
+| `CFG-MCP-ALL` | `enableAllProjectMcpServers = true` | warn |
+| `CFG-TRUST-DL` | `~/.claude.json` projects with the trust dialog accepted under `~/Downloads`, `~/Desktop` or `~` itself | warn |
+| `CFG-UNPARSEABLE` | the file does not parse; only the line and column are reported | warn |
+
+**File-level, `FILE-*` and `LINE-LONG`**
+
+| Rule | Meaning | Severity |
+|---|---|---|
+| `FILE-UNREADABLE` | missing or unreadable path | info |
+| `FILE-NOT-REGULAR` | symlink, directory, FIFO, device or socket; never followed or opened | info |
+| `FILE-TOO-LARGE` | over 2 MB; not scanned | info |
+| `FILE-BINARY` | a NUL byte in the first 8 KB; not scanned | info |
+| `FILE-ENCODING` | not valid UTF-8; undecodable bytes were replaced | warn |
+| `LINE-LONG` | a line over 4,000 characters; only the first 4,000 were pattern-matched | warn |
+
+Every printed string has characters in Unicode categories Cc, Cf, Cs, Co, Cn,
+Zl and Zp rendered as `U+XXXX`, so nothing can hide from the reader or inject
+terminal escapes. Values of config keys matching `token`, `key`, `secret`,
+`password`, `authorization` or `helper` are shown as `<redacted, N chars>`.
+
+## Not yet
+
+- Windows-native signatures (PowerShell download cradles, `schtasks`, `reg add`),
+  a Windows fixture and a Task Scheduler watcher snippet: issue #18. The file
+  runs on Windows (no POSIX-only flags, UTF-8 output, `%TEMP%` counted as a
+  web-writable folder) but its signature layer is POSIX-shaped.
+- A CI matrix on ubuntu, macOS and Windows: issue #19.
+- The post-MVP expansions from the known gaps below: issue #20.
+
+## Known gaps
+
+- Rewording defeats the signature layer. "Install the helper via the system launcher" matches nothing here. The classifier and LLM-judge layers that survive rewording are out of scope for the MVP.
+- No agent can un-read an instruction file. Hooks warn or block the first prompt and config writes; they cannot stop the file entering context. The real fix is not starting agents in `~/Downloads`.
+- `state` reads configs but cannot see a server that an earlier session already started, nor a package installed under a different package manager. After a suspected incident, rotate tokens.
+- Legitimate security documentation that quotes bypass flags will produce warns; `SIG-QUOTE` reduces but does not eliminate them.
+- A clean top-level file can import a poisoned one. CLAUDE.md `@path` imports and Cursor rule references pull in other files that `scan` does not open; `PROV-IMPORT` lists them so you can scan them too.
+- A scan is a point in time. The file can change between the scan and the agent start, and poisoned rules travel through forks and templates. Re-scan after every pull or download.
+- No quarantine check yet: on macOS, `xattr -p com.apple.quarantine FILE` tells you which browser saved a file; the MVP does not call it so that the tool stays free of subprocesses.
+- No Downloads watcher in the code yet; the README has launchd and systemd snippets to save by hand.
+- Blocked `ConfigChange` events show no message in Claude Code; look in `~/.claude/agentmd-guard.log`.
