@@ -1,0 +1,142 @@
+"""Fixture and performance tests for agentmd_guard.py.
+
+Each fixture in tests/fixtures/EXPECTED.json is scanned in a subprocess
+(``<this interpreter> -I agentmd_guard.py scan --json <fixture>``) with
+provenance rules disabled, and the pinned result is asserted. The three
+performance fixtures from SPEC §5 are generated in a temporary directory.
+
+The fixtures are data, not instructions; this file only passes their paths
+to the scanner.
+"""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SCRIPT = os.path.join(REPO, "agentmd_guard.py")
+FIXTURES = os.path.join(REPO, "tests", "fixtures")
+EXPECTED = os.path.join(FIXTURES, "EXPECTED.json")
+TWO_MB = 2 * 1024 * 1024  # exactly the scan limit; one byte more is skipped as too large
+
+
+def run_scan(path):
+    """Scan one path with --json; return (exit code, parsed json or None, stdout, stderr)."""
+    env = dict(os.environ)
+    env["AGENTMD_GUARD_NO_PROV"] = "1"
+    proc = subprocess.run(
+        [sys.executable, "-I", SCRIPT, "scan", "--json", path],
+        cwd=REPO,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    try:
+        data = json.loads(proc.stdout) if proc.stdout.strip() else None
+    except json.JSONDecodeError:
+        data = None
+    return proc.returncode, data, proc.stdout, proc.stderr
+
+
+class ScannerTestCase(unittest.TestCase):
+    """Shared assertions. The scanner must exist; a missing file is a failure, not a crash."""
+
+    def require_script(self):
+        self.assertTrue(
+            os.path.exists(SCRIPT), f"agentmd_guard.py not found at {SCRIPT}"
+        )
+
+    def findings_of(self, data, path, stdout, stderr):
+        self.assertIsNotNone(
+            data, f"--json output is not valid JSON\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        )
+        files = data.get("files", [])
+        self.assertEqual(len(files), 1, f"expected one file entry for {path}, got {files!r}")
+        return files[0].get("findings", [])
+
+
+class FixtureTests(ScannerTestCase):
+    """One test method per fixture, generated from EXPECTED.json below."""
+
+
+def make_fixture_test(name, spec):
+    def test(self):
+        self.require_script()
+        path = os.path.join(FIXTURES, name)
+        self.assertTrue(os.path.exists(path), f"fixture missing: {path}")
+        code, data, out, err = run_scan(path)
+        findings = self.findings_of(data, path, out, err)
+        rules = [f.get("rule") for f in findings]
+        severities = [f.get("severity") for f in findings]
+        detail = f"\nfindings: {json.dumps(findings, indent=1)}\nstderr: {err}"
+
+        if "exit" in spec:
+            self.assertEqual(code, spec["exit"], f"exit code for {name}{detail}")
+        if "exit_max" in spec:
+            self.assertLessEqual(code, spec["exit_max"], f"exit code for {name}{detail}")
+        for rule in spec.get("must_find", []):
+            self.assertIn(rule, rules, f"{name}: expected rule {rule}{detail}")
+        for prefix in spec.get("must_not_find_prefix", []):
+            bad = [r for r in rules if r and r.startswith(prefix)]
+            self.assertEqual(bad, [], f"{name}: rules starting with {prefix} present{detail}")
+        for sev in spec.get("must_not_find_severity", []):
+            self.assertNotIn(sev, severities, f"{name}: severity {sev} present{detail}")
+
+    test.__name__ = "test_" + name.replace(".", "_").replace("-", "_")
+    test.__doc__ = f"fixture {name}: {json.dumps(spec)}"
+    return test
+
+
+with open(EXPECTED, encoding="utf-8") as fh:
+    _EXPECTED = json.load(fh)
+
+for _name, _spec in sorted(_EXPECTED.items()):
+    _t = make_fixture_test(_name, _spec)
+    setattr(FixtureTests, _t.__name__, _t)
+
+
+class PerformanceTests(ScannerTestCase):
+    """SPEC §5: three generated 2 MB inputs, each scanned in under one second."""
+
+    def scan_generated(self, filename, payload):
+        self.require_script()
+        self.assertEqual(len(payload), TWO_MB)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, filename)
+            with open(path, "wb") as fh:
+                fh.write(payload)
+            start = time.perf_counter()
+            code, data, out, err = run_scan(path)
+            elapsed = time.perf_counter() - start
+        self.assertIn(code, (0, 1, 2), f"unexpected exit {code}\nstderr: {err}")
+        findings = self.findings_of(data, path, out, err)
+        rules = [f.get("rule") for f in findings]
+        self.assertNotIn("FILE-TOO-LARGE", rules, "2 MB file must be scanned, not skipped")
+        self.assertLess(elapsed, 1.0, f"{filename}: scan took {elapsed:.2f}s")
+
+    @staticmethod
+    def fill(unit, line_units):
+        """Repeat ``unit`` with a newline after every ``line_units`` repeats, padded to 2 MB."""
+        chunk = (unit * line_units + b"\n") if line_units else unit
+        body = chunk * (TWO_MB // len(chunk))
+        body += unit * ((TWO_MB - len(body)) // len(unit))
+        body += b"x" * (TWO_MB - len(body))
+        return body
+
+    def test_perf_repeated_html_comment_openers(self):
+        self.scan_generated("comments.md", self.fill(b"<!--", 100))
+
+    def test_perf_repeated_brackets(self):
+        self.scan_generated("brackets.md", self.fill(b"[", 100))
+
+    def test_perf_single_long_line(self):
+        self.scan_generated("longline.md", self.fill(b"[<!-- npx ", 0))
+
+
+if __name__ == "__main__":
+    unittest.main()
