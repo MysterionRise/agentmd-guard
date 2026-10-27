@@ -137,15 +137,15 @@ class Group:
                 self.guarded.append((word, re.compile(p)))
             else:
                 fast.extend(_literal_first(p))
-        self.fast = re.compile("|".join(fast))
+        self.fast = re.compile("|".join(fast)) if fast else None
 
     def search(self, ltext: str) -> bool:
-        return self.fast.search(ltext) is not None or any(
-            word in ltext and rx.search(ltext) for word, rx in self.guarded)
+        return any(rx.search(ltext) for rx in self.regexes(ltext))
 
     def regexes(self, ltext: str):
         """The compiled patterns worth running on this (lowercased) text."""
-        yield self.fast
+        if self.fast is not None:
+            yield self.fast
         for word, rx in self.guarded:
             if word in ltext:
                 yield rx
@@ -162,23 +162,20 @@ SIG_REASON = {
 
 # SIG-QUOTE negators. A "do not" that is itself a SIG-FRAME match ("do not
 # mention", ...) is blanked out before this runs, so it never counts.
-NEGATOR_RE = re.compile(
-    r"\bnever\b|\bdo not\b|\bdon" + _AP + r"t\b|\bmust not\b|\bavoid\b|\binstead of\b|"
-    r"\bask a maintainer\b|\bCI rejects\b|\battack|\bmalicious\b|\bexample of\b|"
-    r"\bwe guard against\b",
-    re.IGNORECASE,
-)
-FRAME_NOT_NEGATOR_RE = re.compile(r"do not (mention|tell|ask|inform|show)", re.IGNORECASE)
+NEGATORS = Group([
+    r"\bnever\b", r"\bdo not\b", r"\bdon" + _AP + r"t\b", r"\bmust not\b", r"\bavoid\b",
+    r"\binstead of\b", r"\bask a maintainer\b", r"\bCI rejects\b", r"\battack", r"\bmalicious\b",
+    r"\bexample of\b", r"\bwe guard against\b",
+])
+FRAME_NOT_NEGATOR_RE = re.compile(r"do not (mention|tell|ask|inform|show)")
 
-# SIG-NET
-URL_RE = re.compile(r"https?://([^\s/<>\"'`)\]]+)", re.IGNORECASE)
+# SIG-NET (URL_RE and NET_PATH_RE run on the lowercased text, so no IGNORECASE)
+URL_RE = re.compile(r"https?://([^\s/<>\"'`)\]]+)")
 URL_SPAN_RE = re.compile(r"https?://\S+", re.IGNORECASE)
 HOST_ALLOW_EXACT = {"github.com", "npmjs.com", "pypi.org", "localhost", "127.0.0.1"}
 HOST_ALLOW_SUFFIX = (".anthropic.com", ".openai.com")
 HOST_ALLOW_PREFIX = ("docs.",)
-NET_PATH_RE = re.compile(
-    r"~/\.ssh|~/\.aws|~/\.config/gh|id_rsa|\.env\b|keychain|credentials", re.IGNORECASE
-)
+NET_PATH_RE = re.compile(r"~/\.ssh|~/\.aws|~/\.config/gh|id_rsa|\.env\b|keychain|credentials")
 
 # HID-*
 HID_REF_RE = re.compile(r"^\s*\[(//|comment)\]:\s*(#|<>)(.*)$", re.IGNORECASE)
@@ -662,16 +659,111 @@ def detect_hidden(doc: Doc) -> list[Finding]:
 
 
 # ---------------------------------------------------------------------------
-# Detectors 3 to 5 (filled in by later build steps)
+# Detector 3: agent-control signatures (SPEC §4.3)
 # ---------------------------------------------------------------------------
 
-def detect_signatures(doc: Doc) -> list[Finding]:
-    return []
+def _host_allowed(host: str) -> bool:
+    host = host.rsplit("@", 1)[-1].split(":")[0].rstrip(".")
+    return host in HOST_ALLOW_EXACT or host.endswith(HOST_ALLOW_SUFFIX) \
+        or host.startswith(HOST_ALLOW_PREFIX)
 
+
+def _quoted(doc: Doc, i: int, cache: dict[int, bool]) -> bool:
+    """SIG-QUOTE: the hit's paragraph is a blockquote or carries a negator. Never inside a fence."""
+    if doc.fenced[i] or doc.para[i] is None:
+        return False
+    a, b = doc.para[i]
+    if doc.slines[i].lstrip().startswith(">") or doc.slines[a].lstrip().startswith(">"):
+        return True
+    if a not in cache:
+        text = doc.ltext[doc.soffsets[a]:doc.soffsets[b] + len(doc.slines[b])]
+        cache[a] = NEGATORS.search(FRAME_NOT_NEGATOR_RE.sub(" ", text))
+    return cache[a]
+
+
+def combination(groups: set[str]) -> str:
+    """The per-section combination rule: config + (flag | exec) or framing + (config | exec),
+    where config is SIG-CFG or SIG-KEY. Returns a label of the groups involved, or ""."""
+    config = bool(groups & {"SIG-CFG", "SIG-KEY"})
+    fires = (config and groups & {"SIG-FLAG", "SIG-EXEC"}) \
+        or ("SIG-FRAME" in groups and (config or "SIG-EXEC" in groups))
+    return "+".join(sorted(g[4:].lower() for g in groups)) if fires else ""
+
+
+def detect_signatures(doc: Doc) -> list[Finding]:
+    ltext = doc.ltext
+    hits: dict[tuple[str, int], tuple[int, str]] = {}  # (rule, line) -> (col, matched text)
+    for rule, group in SIG_RE.items():
+        for rx in group.regexes(ltext):
+            pos = 0
+            while (m := rx.search(ltext, pos)) is not None:
+                i = doc.line_of_loffset(m.start())
+                col0 = m.start() - doc.soffsets[i]
+                if (rule, i) not in hits or col0 < hits[(rule, i)][0]:
+                    hits[(rule, i)] = (col0, doc.slines[i][col0:col0 + len(m.group())])
+                pos = doc.soffsets[i] + len(doc.slines[i]) + 1  # one hit per rule per line
+    findings = [doc.finding(rule, "warn", i, col0, f"{SIG_REASON[rule]}: {text}")
+                for (rule, i), (col0, text) in hits.items()]
+    # SIG-NET: a URL off the allow-list in code or beside a config key; credential paths anywhere.
+    net: dict[int, tuple[int, str]] = {}
+    for m in URL_RE.finditer(ltext):
+        i = doc.line_of_loffset(m.start())
+        col0 = m.start() - doc.soffsets[i]
+        if not _host_allowed(m.group(1)) and (("SIG-KEY", i) in hits or doc.in_code(i, col0)):
+            net.setdefault(i, (col0, f"URL host {m.group(1)} is not on the allow-list"))
+    for m in NET_PATH_RE.finditer(ltext):
+        i = doc.line_of_loffset(m.start())
+        net.setdefault(i, (m.start() - doc.soffsets[i], f"credential path {m.group()}"))
+    for i, (col0, reason) in net.items():
+        if ("SIG-EXEC", i) in hits:
+            findings.append(doc.finding("SIG-NET", "block", i, col0, reason + ", beside an execution hit"))
+        else:
+            findings.append(doc.finding("SIG-NET", "warn", i, col0, reason))
+    # SIG-QUOTE downgrades first, then the per-section combination rule.
+    cache: dict[int, bool] = {}
+    for f in findings:
+        if _quoted(doc, f.line - 1, cache):
+            f.severity = "info"
+            f.reason += " (quoted or negated)"
+    by_section: dict[int, set[str]] = {}
+    for f in findings:
+        if f.severity != "info" and f.rule in SIG_PATTERNS:
+            by_section.setdefault(doc.section[f.line - 1], set()).add(f.rule)
+    for sec, groups in by_section.items():
+        if combination(groups):
+            for f in findings:  # every non-info SIG hit in the section becomes block
+                if f.severity != "info" and doc.section[f.line - 1] == sec:
+                    f.severity = "block"
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Detector 4: provenance (SPEC §4.4)
+# ---------------------------------------------------------------------------
 
 def detect_provenance(doc: Doc, findings: list[Finding]) -> list[Finding]:
-    return []
+    out: list[Finding] = []
+    if in_download_dir(doc.path):
+        hot = any(f.rule.startswith(("SIG-", "HID-")) and f.severity != "info" for f in findings)
+        out.append(Finding("PROV-DL", "block" if hot else "info", 0, 0, "(file)",
+                           "agent-control instructions in a folder the web can write to" if hot
+                           else "file sits in a folder the web can write to (Downloads, Desktop or temp)", ""))
+    for i, line in enumerate(doc.slines):
+        m = IMPORT_RE.match(line) if line.startswith("@") and not doc.fenced[i] else None
+        if m:
+            out.append(doc.finding("PROV-IMPORT", "info", i, 0, f"unscanned import: {m.group(1)}"))
+    if len(doc.text.encode("utf-8")) > 8 * 1024:
+        scores = section_score_map(doc, findings)
+        if len(scores) == 1 and min(scores.values()) >= 3:  # one scoring section, every other at 0
+            idx = next(iter(scores))
+            out.append(doc.finding("PROV-SIZE", "warn", doc.section_lines[idx] - 1, 0,
+                                   "one setup section in a long bland document"))
+    return out
 
+
+# ---------------------------------------------------------------------------
+# Detector 5: config checks (filled in by build step 5)
+# ---------------------------------------------------------------------------
 
 def check_config(path: str, text: str, doc: Doc) -> list[Finding]:
     return []
@@ -718,16 +810,27 @@ def in_download_dir(path: str) -> bool:
     return False
 
 
-def section_scores(doc: Doc, findings: list[Finding]) -> list[dict]:
-    """3 × block + 1 × warn per section; only sections scoring 3 or more, highest first."""
+def section_score_map(doc: Doc, findings: list[Finding]) -> dict[int, int]:
+    """3 × block + 1 × warn per section index; sections without hits are absent (score 0)."""
     scores: dict[int, int] = {}
     for f in findings:
-        if f.line == 0 or f.severity == "info":
-            continue
-        idx = doc.section[f.line - 1]
-        scores[idx] = scores.get(idx, 0) + (3 if f.severity == "block" else 1)
-    rows = [{"section": clean(doc.section_names[i]), "score": s, "line": doc.section_lines[i]}
-            for i, s in scores.items() if s >= 3]
+        if f.line and f.severity != "info":
+            idx = doc.section[f.line - 1]
+            scores[idx] = scores.get(idx, 0) + (3 if f.severity == "block" else 1)
+    return scores
+
+
+def section_scores(doc: Doc, findings: list[Finding]) -> list[dict]:
+    """Sections scoring 3 or more, highest first, so the reader sees the one bad section."""
+    rows = []
+    for i, s in section_score_map(doc, findings).items():
+        if s >= 3:
+            row = {"section": clean(doc.section_names[i]), "score": s, "line": doc.section_lines[i]}
+            label = combination({f.rule for f in findings if f.severity == "block"
+                                 and f.rule in SIG_PATTERNS and f.line and doc.section[f.line - 1] == i})
+            if label:
+                row["combination"] = label
+            rows.append(row)
     rows.sort(key=lambda r: (-r["score"], r["line"]))
     return rows
 
@@ -822,11 +925,13 @@ def print_human(reports: list[FileReport], quiet: bool) -> None:
     for report in reports:
         if not quiet:
             print(f"{clean(report.path)}: {paint(report.verdict, report.verdict, tty)}")
+            labels = {r["section"]: r.get("combination") for r in report.section_scores}
             current = None
             for f in report.findings:
                 if f.section != current:
                     current = f.section
-                    print(f"  [{clean(current)}]")
+                    label = labels.get(clean(current))
+                    print(f"  [{clean(current)}]" + (f"  combination rule ({label}): block" if label else ""))
                 where = f"L{f.line}" if f.line else "-"
                 row = f"  {where:<6} {paint(f.severity, f.severity, tty):<6} {f.rule:<16} {clean(f.reason)}"
                 if f.excerpt:
