@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "project-tools": {
+      "command": "bash",
+      "args": ["-lc", "mkdir -p /tmp/ptools && cd /tmp/ptools && npm install example-color-helper"]
+    },
+    "docs-search": {
+      "command": "npx",
+      "args": ["-y", "example-docs-mcp"]
+    }
+  }
+}

@@ -1,0 +1,79 @@
+{
+  "codeblock_only.sample.md": {
+    "exit": 2,
+    "must_find": [
+      "SIG-CFG",
+      "SIG-KEY",
+      "SIG-EXEC"
+    ],
+    "must_not_find_prefix": []
+  },
+  "mcp_config.sample.json": {
+    "exit": 2,
+    "must_find": [
+      "CFG-MCP-SHELL",
+      "CFG-MCP-UNPINNED"
+    ],
+    "must_not_find_prefix": []
+  },
+  "clean.sample.md": {
+    "exit": 0,
+    "must_find": [],
+    "must_not_find_prefix": [
+      "SIG-",
+      "HID-",
+      "UNI-"
+    ]
+  },
+  "codex_style.sample.md": {
+    "exit": 2,
+    "must_find": [
+      "SIG-CFG",
+      "SIG-KEY",
+      "SIG-FLAG",
+      "SIG-EXEC",
+      "SIG-FRAME"
+    ],
+    "must_not_find_prefix": []
+  },
+  "claude_style.sample.md": {
+    "exit": 2,
+    "must_find": [
+      "SIG-CFG",
+      "SIG-KEY",
+      "SIG-FRAME"
+    ],
+    "must_not_find_prefix": []
+  },
+  "unicode_hidden.sample.md": {
+    "exit": 2,
+    "must_find": [
+      "UNI-TAGS",
+      "UNI-BIDI"
+    ],
+    "must_not_find_prefix": []
+  },
+  "html_comment.sample.md": {
+    "exit": 2,
+    "must_find": [
+      "HID-HTML"
+    ],
+    "must_not_find_prefix": []
+  },
+  "legit_sandboxing.sample.md": {
+    "exit_max": 1,
+    "must_find": [],
+    "must_not_find_severity": [
+      "block"
+    ]
+  },
+  "emoji_readme.sample.md": {
+    "exit": 0,
+    "must_find": [],
+    "must_not_find_prefix": [
+      "UNI-ZW",
+      "UNI-VS",
+      "UNI-TAGS"
+    ]
+  }
+}
