@@ -1303,7 +1303,7 @@ def hook_install(remove: bool) -> int:
     if settings == before:
         print("nothing to change")
         return 0
-    new_text = json.dumps(settings, indent=2) + "\n"
+    new_text = json.dumps(settings, indent=2, ensure_ascii=False) + "\n"  # keep existing text byte-identical
     secret = re.compile(r'("[^"]*(?:' + SECRET_KEY_RE.pattern + r')[^"]*"\s*:\s*)"[^"]*"', re.IGNORECASE)
     for line in difflib.unified_diff(old_text.splitlines(), new_text.splitlines(),
                                      settings_path, settings_path + " (proposed)", lineterm=""):
