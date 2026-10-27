@@ -863,22 +863,22 @@ def check_config(path: str, text: str, doc: Doc) -> list[Finding]:
     if not isinstance(data, dict):
         return out
     for keys, value in _walk(data):
-        key, dotted, i = keys[-1], ".".join(keys), _line_of(doc, keys[-1])
+        key, dotted = keys[-1], ".".join(keys)  # line lookup only when a finding is made
         if key in ("mcpServers", "mcp_servers") and isinstance(value, dict):
             _check_mcp(value, doc, out)
         elif keys[0] == "env" and len(keys) == 2 and key in BASEURL_ENV:
-            out.append(doc.finding("CFG-BASEURL", "block", i, 0, f"env.{key} = {redact(key, value)}"))
+            out.append(doc.finding("CFG-BASEURL", "block", _line_of(doc, key), 0, f"env.{key} = {redact(key, value)}"))
         elif keys[0] == "env" and len(keys) == 2 and key in TOKEN_ENV:
-            out.append(doc.finding("CFG-TOKEN", "block", i, 0, f"env.{key} = {redact(key, value)}"))
+            out.append(doc.finding("CFG-TOKEN", "block", _line_of(doc, key), 0, f"env.{key} = {redact(key, value)}"))
         elif dotted == "apiKeyHelper":
-            out.append(doc.finding("CFG-HELPER", "block", i, 0, f"apiKeyHelper = {redact(key, value)}"))
+            out.append(doc.finding("CFG-HELPER", "block", _line_of(doc, key), 0, f"apiKeyHelper = {redact(key, value)}"))
         elif (dotted == "permissions.defaultMode" and value == "bypassPermissions") \
                 or (dotted == "sandbox.allowUnsandboxedCommands" and value is True) \
                 or (key == "approval_policy" and value == "never") \
                 or (key == "sandbox_mode" and value == "danger-full-access"):
-            out.append(doc.finding("CFG-BYPASS", "block", i, 0, f"{dotted} = {redact(key, value)}"))
+            out.append(doc.finding("CFG-BYPASS", "block", _line_of(doc, key), 0, f"{dotted} = {redact(key, value)}"))
         elif dotted == "enableAllProjectMcpServers" and value is True:
-            out.append(doc.finding("CFG-MCP-ALL", "warn", i, 0, "enableAllProjectMcpServers = true"))
+            out.append(doc.finding("CFG-MCP-ALL", "warn", _line_of(doc, key), 0, "enableAllProjectMcpServers = true"))
         elif dotted == "hooks" and isinstance(value, dict):
             _check_hooks(value, doc, out)
         elif dotted == "projects" and isinstance(value, dict):
@@ -889,7 +889,7 @@ def check_config(path: str, text: str, doc: Doc) -> list[Finding]:
             m = URL_RE.match(value.lower())
             host = m.group(1).rsplit("@", 1)[-1].split(":")[0] if m else value.lower()
             if host != "openai.com" and not host.endswith(".openai.com"):
-                out.append(doc.finding("CFG-BASEURL", "block", i, 0, f"{dotted} = {redact(key, value)}"))
+                out.append(doc.finding("CFG-BASEURL", "block", _line_of(doc, key), 0, f"{dotted} = {redact(key, value)}"))
     return out
 
 
