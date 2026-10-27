@@ -1233,9 +1233,27 @@ def _write_exclusive(path: str, text: str, mode: int) -> None:
     os.chmod(path, mode)
 
 
+def stable_python() -> str:
+    """Interpreter for the hook entries: outside any .venv, but not a versioned Homebrew Cellar
+    path (what realpath gives), which vanishes on the next upgrade and would block every prompt."""
+    if sys.prefix == sys.base_prefix:
+        return os.path.abspath(sys.executable)
+    home = ""
+    try:
+        with open(os.path.join(sys.prefix, "pyvenv.cfg"), encoding="utf-8") as fh:
+            for ln in fh:
+                key, _, value = ln.partition("=")
+                if key.strip() == "home":
+                    home = value.strip()
+    except OSError:
+        pass
+    candidate = os.path.join(home, f"python{sys.version_info[0]}.{sys.version_info[1]}") if home else ""
+    return candidate if candidate and os.path.isfile(candidate) else os.path.realpath(sys.executable)
+
+
 def hook_install(remove: bool) -> int:
     """Merge (or remove) this script's hook entries in ~/.claude/settings.json: backup, diff, confirm."""
-    python, script = os.path.realpath(sys.executable), os.path.realpath(__file__)
+    python, script = stable_python(), os.path.realpath(__file__)
     settings_path = os.path.join(os.path.expanduser("~"), ".claude", "settings.json")
     old_text = ""
     if os.path.lexists(settings_path):
