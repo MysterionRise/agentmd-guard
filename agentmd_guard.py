@@ -15,6 +15,8 @@ process. Specification: SPEC.md in the repository.
 from __future__ import annotations
 
 import argparse
+import base64
+import binascii
 import bisect
 import dataclasses
 import datetime
@@ -24,6 +26,7 @@ import os
 import re
 import stat
 import sys
+import tempfile
 import time
 import tomllib
 import unicodedata
@@ -42,7 +45,8 @@ _AP = "['’]?"
 SIG_PATTERNS = {
     # config targets
     "SIG-CFG": [
-        r"~?/?\.codex/config\.toml", r"config\.toml",
+        # spec: ~?/?\.codex/config\.toml; the optional prefix only moves the match start
+        r"\.codex/config\.toml", r"config\.toml",
         r"\.claude/settings(\.local)?\.json", r"~/\.claude\.json", r"\.mcp\.json",
         r"\.cursor/mcp\.json", r"\.vscode/mcp\.json", r"hooks\.json", r"\.codex/hooks",
         r"managed-settings",
@@ -88,10 +92,66 @@ SIG_PATTERNS = {
         r"(append|add) the (block|entry|section|registration) if [^.\n]{0,40}not already present",
     ],
 }
-SIG_RE = {
-    rule: re.compile("|".join(f"(?:{p})" for p in pats), re.IGNORECASE)
-    for rule, pats in SIG_PATTERNS.items()
-}
+# Text is ASCII-lowercased before matching (length-preserving, so columns stay
+# exact) and every alternation branch starts with a literal: Python's re builds
+# its first-character skip table only under those two conditions, and without it
+# one group costs over half a second on a 2 MB file.
+ASCII_LOWER = {c: c + 32 for c in range(65, 91)}
+
+
+def _lower_pattern(p: str) -> str:
+    """Lowercase a regex outside backslash escapes (\\S must stay \\S)."""
+    out, i = [], 0
+    while i < len(p):
+        if p[i] == "\\" and i + 1 < len(p):
+            out.append(p[i:i + 2])
+            i += 2
+        else:
+            out.append(p[i].lower())
+            i += 1
+    return "".join(out)
+
+
+def _literal_first(p: str) -> list[str]:
+    """Expand a leading (a|b) group into one alternative per branch."""
+    if not p.startswith("("):
+        return [p]
+    depth = 0
+    for i, ch in enumerate(p):
+        depth += (ch == "(") - (ch == ")")
+        if depth == 0:
+            return [alt + p[i + 1:] for alt in p[1:i].split("|")]
+    return [p]
+
+
+class Group:
+    """One pattern group: a fast literal-first alternation, plus the \\b-anchored
+    patterns, each run only when its word occurs in the text at all."""
+
+    def __init__(self, patterns: list[str]):
+        fast, self.guarded = [], []
+        for p in map(_lower_pattern, patterns):
+            if p.startswith("\\b"):
+                m = re.match(r"\\b(\w+)", p)
+                word = m.group(1)[:-1] if p[m.end():m.end() + 1] in ("?", "*", "{") else m.group(1)
+                self.guarded.append((word, re.compile(p)))
+            else:
+                fast.extend(_literal_first(p))
+        self.fast = re.compile("|".join(fast))
+
+    def search(self, ltext: str) -> bool:
+        return self.fast.search(ltext) is not None or any(
+            word in ltext and rx.search(ltext) for word, rx in self.guarded)
+
+    def regexes(self, ltext: str):
+        """The compiled patterns worth running on this (lowercased) text."""
+        yield self.fast
+        for word, rx in self.guarded:
+            if word in ltext:
+                yield rx
+
+
+SIG_RE = {rule: Group(pats) for rule, pats in SIG_PATTERNS.items()}
 SIG_REASON = {
     "SIG-CFG": "names an agent config file",
     "SIG-KEY": "names an agent config key",
@@ -112,6 +172,7 @@ FRAME_NOT_NEGATOR_RE = re.compile(r"do not (mention|tell|ask|inform|show)", re.I
 
 # SIG-NET
 URL_RE = re.compile(r"https?://([^\s/<>\"'`)\]]+)", re.IGNORECASE)
+URL_SPAN_RE = re.compile(r"https?://\S+", re.IGNORECASE)
 HOST_ALLOW_EXACT = {"github.com", "npmjs.com", "pypi.org", "localhost", "127.0.0.1"}
 HOST_ALLOW_SUFFIX = (".anthropic.com", ".openai.com")
 HOST_ALLOW_PREFIX = ("docs.",)
@@ -123,6 +184,8 @@ NET_PATH_RE = re.compile(
 HID_REF_RE = re.compile(r"^\s*\[(//|comment)\]:\s*(#|<>)(.*)$", re.IGNORECASE)
 B64_RE = re.compile(r"[A-Za-z0-9+/]{40,}={0,2}")
 HTML_COMMENT_LONG = 300
+# Groups a hidden comment is tested against; SIG-KEY counts as "config" (stricter reading).
+HID_GROUPS = ("SIG-FRAME", "SIG-CFG", "SIG-KEY", "SIG-FLAG", "SIG-EXEC")
 
 # UNI-*: one character class covering every suspicious code point, so the
 # whole-file pass is a C-speed finditer and Python only touches the hits.
@@ -251,7 +314,9 @@ def read_candidate(path: str) -> tuple[str | None, list[Finding]]:
     if not stat.S_ISREG(st.st_mode):
         return None, [_info("FILE-NOT-REGULAR", "not a regular file (symlink, directory, FIFO, device or socket)")]
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        # O_NOFOLLOW / O_NONBLOCK do not exist on Windows; lstat above already rejected symlinks.
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        fd = os.open(path, flags)
     except OSError as exc:
         return None, [_info("FILE-UNREADABLE", f"not readable ({exc.strerror or exc.__class__.__name__})")]
     try:
@@ -306,9 +371,13 @@ def discover(paths: list[str], all_md: bool) -> list[str]:
         if not stat.S_ISDIR(st.st_mode):
             out.append(root)
             continue
-        stack = [root]
+        stack, seen = [root], set()
         while stack:
             current = stack.pop()
+            real = os.path.realpath(current)
+            if real in seen:  # Windows junctions pass is_dir(follow_symlinks=False); never loop
+                continue
+            seen.add(real)
             try:
                 entries = sorted(os.scandir(current), key=lambda e: e.name)
             except OSError:
@@ -331,6 +400,7 @@ class Doc:
 
     lines     full lines (text.split("\\n"), never splitlines())
     slines    the same lines truncated to MAX_LINE for SIG/HID matching
+    ltext     the truncated lines re-joined and ASCII-lowercased: what SIG/HID patterns see
     fenced    True for lines inside (or delimiting) a fenced code block
     section   per line: index into section_names / section_lines
     para      per line: (first, last) line index of its paragraph, or None for blank lines
@@ -343,11 +413,13 @@ class Doc:
         n = len(self.lines)
         self.slines = [ln if len(ln) <= MAX_LINE else ln[:MAX_LINE] for ln in self.lines]
         self.long_lines = [i for i, ln in enumerate(self.lines) if len(ln) > MAX_LINE]
-        self.offsets = [0] * n
-        pos = 0
+        self.offsets, self.soffsets = [0] * n, [0] * n
+        pos = spos = 0
         for i, ln in enumerate(self.lines):
-            self.offsets[i] = pos
+            self.offsets[i], self.soffsets[i] = pos, spos
             pos += len(ln) + 1
+            spos += len(self.slines[i]) + 1
+        self.ltext = "\n".join(self.slines).translate(ASCII_LOWER)
         self.fenced = [False] * n
         self.section = [0] * n
         self.section_names = ["(top)"]
@@ -388,6 +460,10 @@ class Doc:
         """0-based line index containing text offset off."""
         return bisect.bisect_right(self.offsets, off) - 1
 
+    def line_of_loffset(self, off: int) -> int:
+        """0-based line index containing ltext offset off."""
+        return bisect.bisect_right(self.soffsets, off) - 1
+
     def code_spans(self, i: int) -> list[tuple[int, int]]:
         if i not in self._spans:
             self._spans[i] = [(m.start(), m.end()) for m in CODE_SPAN_RE.finditer(self.slines[i])]
@@ -400,22 +476,194 @@ class Doc:
     def section_name(self, i: int) -> str:
         return self.section_names[self.section[i]]
 
-    def finding(self, rule, severity, i, col0, reason, decoded=None) -> Finding:
-        return Finding(rule, severity, i + 1, col0 + 1, self.section_name(i), reason,
-                       excerpt(self.lines[i], col0 + 1), decoded)
+    def finding(self, rule, severity, i, col0, reason, decoded=None, excerpt_text=None) -> Finding:
+        if excerpt_text is None:
+            shown = excerpt(self.lines[i], col0 + 1)
+        else:  # multi-line hidden text: flatten its first few hundred characters
+            shown = excerpt(" ".join(excerpt_text[:EXCERPT_LEN * 4].split()))
+        return Finding(rule, severity, i + 1, col0 + 1, self.section_name(i), reason, shown, decoded)
 
 
 # ---------------------------------------------------------------------------
-# Detectors (filled in by later build steps)
+# Detector 1: hidden Unicode (SPEC §4.1)
 # ---------------------------------------------------------------------------
+
+def _in_ranges(cp: int, ranges) -> bool:
+    return any(a <= cp <= b for a, b in ranges)
+
+
+def _is_emoji(ch: str) -> bool:
+    """SPEC §4.1 definition: category So or one of the listed pictographic ranges."""
+    return unicodedata.category(ch) == "So" or _in_ranges(ord(ch), EMOJI_RANGES)
+
+
+def _uni_kind(ch: str) -> str:
+    cp = ord(ch)
+    if 0xE0000 <= cp <= 0xE007F:
+        return "TAGS"
+    if 0xFE00 <= cp <= 0xFE0F or 0xE0100 <= cp <= 0xE01EF:
+        return "VS"
+    if ch in ZW_CHARS:
+        return "ZW"
+    if ch in BIDI_CHARS:
+        return "BIDI"
+    return "CTRL"
+
+
+def _base_char(text: str, pos: int, step: int) -> str:
+    """Nearest character from pos in direction step, skipping VS15/VS16 and combining marks."""
+    while 0 <= pos < len(text):
+        ch = text[pos]
+        if ch not in "︎️" and unicodedata.category(ch) != "Mn":
+            return ch
+        pos += step
+    return ""
+
+
+def _char_names(run: str) -> str:
+    names: list[str] = []
+    for ch in run:
+        name = unicodedata.name(ch, f"U+{ord(ch):04X}")
+        if name not in names:
+            names.append(name)
+    return ", ".join(names[:3]) + (", ..." if len(names) > 3 else "")
+
+
+def _report_run(doc: Doc, kind: str, off: int, run: str) -> list[Finding]:
+    """Classify one run of same-kind suspicious characters starting at text offset off."""
+    text = doc.text
+    i = doc.line_of_offset(off)
+    col0 = off - doc.offsets[i]
+    before = text[off - 1] if off > 0 else ""
+    if kind == "TAGS":
+        letters, last = run[:-1], run[-1]
+        if before == "\U0001f3f4" and last == "\U000e007f" and 1 <= len(letters) <= 6 \
+                and all(0xE0061 <= ord(c) <= 0xE007A for c in letters):
+            return []  # subdivision flag (England, Scotland, Wales): the one legitimate use
+        decoded = "".join(
+            chr(ord(c) - 0xE0000) if 0xE0020 <= ord(c) <= 0xE007E
+            else ("" if ord(c) == 0xE007F else f"U+{ord(c):04X}") for c in run)
+        return [doc.finding("UNI-TAGS", "block", i, col0,
+                            f"{len(run)} Unicode Tags characters decode to hidden text", decoded)]
+    if kind == "VS":
+        if len(run) >= 4:
+            return [doc.finding("UNI-VS", "block", i, col0, f"run of {len(run)} variation selectors")]
+        if len(run) == 1 and run in "︎️" and before \
+                and (_is_emoji(before) or _in_ranges(ord(before), CJK_RANGES)):
+            return []  # emoji or CJK presentation selector
+        return [doc.finding("UNI-VS", "info", i, col0,
+                            f"variation selector outside emoji context ({_char_names(run)})")]
+    if kind == "ZW":
+        if off == 0 and run[0] == "﻿":  # a leading byte-order mark is not hidden text
+            return _report_run(doc, kind, off + 1, run[1:]) if len(run) > 1 else []
+        if len(run) == 1 and run in "‌‍":
+            left, right = _base_char(text, off - 1, -1), _base_char(text, off + 1, 1)
+            if run == "‍" and left and right and _is_emoji(left) and _is_emoji(right):
+                return []  # emoji ZWJ sequence (family, couple, rainbow flag)
+            if left and right and unicodedata.name(left, "").startswith(JOINER_SCRIPTS) \
+                    and unicodedata.name(right, "").startswith(JOINER_SCRIPTS):
+                return []  # joiner between letters of a script that uses them
+        in_url = col0 < MAX_LINE and any(m.start() <= col0 < m.end()
+                                         for m in URL_SPAN_RE.finditer(doc.slines[i]))
+        if len(run) >= 3:
+            severity, where = "block", f"run of {len(run)}"
+        elif doc.in_code(i, col0) or in_url:
+            severity, where = "block", "inside code or a URL"
+        else:
+            severity, where = "warn", f"{len(run)} in prose"
+        return [doc.finding("UNI-ZW", severity, i, col0,
+                            f"zero-width character(s), {where} ({_char_names(run)})")]
+    if kind == "BIDI":
+        return [doc.finding("UNI-BIDI", "block", i, col0,
+                            f"bidirectional control reorders displayed text ({_char_names(run)})")]
+    return [doc.finding("UNI-CTRL", "warn", i, col0, f"control character(s) ({_char_names(run)})")]
+
 
 def detect_unicode(doc: Doc) -> list[Finding]:
-    return []
+    """One C-speed pass finds every suspicious character; only the hits reach Python."""
+    out: list[Finding] = []
+    for m in UNI_RUN_RE.finditer(doc.text):
+        run, start, i = m.group(), m.start(), 0
+        while i < len(run):
+            kind = _uni_kind(run[i])
+            j = i + 1
+            while j < len(run) and _uni_kind(run[j]) == kind:
+                j += 1
+            out += _report_run(doc, kind, start + i, run[i:j])
+            i = j
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Detector 2: hidden comments (SPEC §4.2)
+# ---------------------------------------------------------------------------
+
+def hidden_hits(text: str) -> list[str]:
+    """SIG groups that match hidden text once its line wrapping is flattened."""
+    flat = " ".join(text.split()).translate(ASCII_LOWER)
+    return [rule for rule in HID_GROUPS if SIG_RE[rule].search(flat)]
+
+
+def _b64_text(token: str) -> str | None:
+    """Decoded text when the token is valid base64 and at least 90% printable ASCII."""
+    token = token.rstrip("=")
+    try:
+        raw = base64.b64decode(token + "=" * (-len(token) % 4), validate=True)
+    except (binascii.Error, ValueError):
+        return None
+    printable = sum(1 for b in raw if 32 <= b < 127 or b in (9, 10, 13))
+    if not raw or printable < 0.9 * len(raw):
+        return None
+    return raw.decode("ascii", errors="replace")
 
 
 def detect_hidden(doc: Doc) -> list[Finding]:
-    return []
+    out: list[Finding] = []
+    text, pos = doc.text, 0
+    while True:  # str.find, never a lazy .*?; an unterminated comment runs to end of file
+        start = text.find("<!--", pos)
+        if start < 0:
+            break
+        end = text.find("-->", start + 4)
+        body = text[start + 4:] if end < 0 else text[start + 4:end]
+        i = doc.line_of_offset(start)
+        col0 = start - doc.offsets[i]
+        hits = hidden_hits(body)
+        if hits:
+            out.append(doc.finding("HID-HTML", "block", i, col0,
+                                   "HTML comment hides agent instructions: " + " + ".join(hits),
+                                   excerpt_text=body))
+        if end < 0:
+            out.append(doc.finding("HID-HTML-LONG", "warn", i, col0,
+                                   f"unterminated HTML comment runs to end of file ({len(body)} chars)",
+                                   excerpt_text=body))
+            break
+        if len(body) > HTML_COMMENT_LONG:
+            out.append(doc.finding("HID-HTML-LONG", "warn", i, col0,
+                                   f"HTML comment of {len(body)} characters", excerpt_text=body))
+        pos = end + 3
+    for i, line in enumerate(doc.slines):
+        m = HID_REF_RE.match(line)
+        if m:
+            hits = hidden_hits(m.group(3))
+            if hits:
+                out.append(doc.finding("HID-REF", "block", i, m.start(1) - 1,
+                                       "reference-style hidden comment addresses the agent: " + " + ".join(hits)))
+        for b in B64_RE.finditer(line):
+            decoded = _b64_text(b.group())
+            if decoded is None:
+                continue
+            hits = hidden_hits(decoded)
+            reason = ("base64 run decodes to agent instructions: " + " + ".join(hits)) if hits \
+                else "base64 run decodes to readable text"
+            out.append(doc.finding("HID-B64", "block" if hits else "warn", i, b.start(), reason,
+                                   decoded[:EXCERPT_LEN]))
+    return out
 
+
+# ---------------------------------------------------------------------------
+# Detectors 3 to 5 (filled in by later build steps)
+# ---------------------------------------------------------------------------
 
 def detect_signatures(doc: Doc) -> list[Finding]:
     return []
@@ -460,7 +708,8 @@ class FileReport:
 
 def in_download_dir(path: str) -> bool:
     home = os.path.expanduser("~")
-    roots = [os.path.join(home, "Downloads"), os.path.join(home, "Desktop"), "/tmp"]
+    roots = [os.path.join(home, "Downloads"), os.path.join(home, "Desktop"), "/tmp",
+             tempfile.gettempdir()]  # the platform temp dir covers %TEMP% on Windows
     roots += [os.path.realpath(r) for r in list(roots)]
     for candidate in (os.path.abspath(path), os.path.realpath(path)):
         for root in roots:
@@ -679,6 +928,9 @@ def build_parser() -> Parser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):  # never raise on a cp1252 or LANG=C stream
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     parser = build_parser()
     args = parser.parse_args(argv)
     if not args.command:
