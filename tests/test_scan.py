@@ -33,7 +33,8 @@ def run_scan(path):
         cwd=REPO,
         env=env,
         capture_output=True,
-        text=True,
+        encoding="utf-8",  # the scanner writes UTF-8 on every platform; Windows defaults to cp1252
+        errors="replace",
         timeout=30,
     )
     try:
@@ -136,6 +137,31 @@ class PerformanceTests(ScannerTestCase):
 
     def test_perf_single_long_line(self):
         self.scan_generated("longline.md", self.fill(b"[<!-- npx ", 0))
+
+
+class ByteVariantTests(ScannerTestCase):
+    """A blocking fixture rewritten at the byte level must still block on every platform."""
+
+    SOURCE = "html_comment.sample.md"
+
+    def scan_variant(self, transform):
+        self.require_script()
+        with open(os.path.join(FIXTURES, self.SOURCE), "rb") as fh:
+            payload = transform(fh.read())
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "variant.md")
+            with open(path, "wb") as fh:
+                fh.write(payload)
+            code, data, out, err = run_scan(path)
+        self.findings_of(data, path, out, err)
+        self.assertEqual(code, _EXPECTED[self.SOURCE]["exit"], f"stdout:\n{out}\nstderr:\n{err}")
+
+    def test_ctrl_z_does_not_end_the_file(self):
+        # A Windows text-mode read stops at 0x1A, so everything after it would go unscanned.
+        self.scan_variant(lambda b: b"\x1a\n" + b)
+
+    def test_crlf_line_endings(self):
+        self.scan_variant(lambda b: b.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
 
 
 if __name__ == "__main__":

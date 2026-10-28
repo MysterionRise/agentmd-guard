@@ -309,7 +309,9 @@ def read_candidate(path: str) -> tuple[str | None, list[Finding]]:
         if not stat.S_ISREG(os.lstat(path).st_mode):
             return None, [_info("FILE-NOT-REGULAR", "not a regular file (symlink, directory, FIFO, device or socket)")]
         # O_NOFOLLOW / O_NONBLOCK do not exist on Windows; lstat above already rejected symlinks.
-        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+        # O_BINARY exists only there: without it the read stops at a 0x1A byte and hides the rest.
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+                     | getattr(os, "O_BINARY", 0))
         chunks, total = [], 0  # one capped read; the loop only guards against a short read
         while total <= MAX_BYTES:
             chunk = os.read(fd, MAX_BYTES + 1 - total)
@@ -1227,8 +1229,9 @@ def _mentions(entry, needle: str) -> bool:
 
 
 def _write_exclusive(path: str, text: str, mode: int) -> None:
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+    # O_BINARY and newline="" stop Windows from writing every "\n" back as "\r\n".
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
         fh.write(text)
     os.chmod(path, mode)
 
