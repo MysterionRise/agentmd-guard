@@ -1,0 +1,41 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# The suite needs nothing but a checkout: no token scopes, no secrets, no caches.
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.os }} / py${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python: ["3.11", "3.14"]  # oldest supported and newest stable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e  # v10.3.2
+        with:
+          python-version: ${{ matrix.python }}  # overrides the .python-version pin
+          enable-cache: false  # no dependencies to cache
+
+      - name: Interpreter
+        run: uv run python -I -c "import sys, platform; print(sys.version); print(platform.platform())"
+
+      - name: Test suite (fixtures, byte variants, 2 MB performance budget, import hygiene)
+        run: uv run python -I -m unittest discover -s tests -v

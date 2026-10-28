@@ -34,6 +34,9 @@ uv sync        # picks the interpreter pinned in .python-version; installs nothi
 make test      # uv run python -I -m unittest discover -s tests -v
 ```
 
+CI (`.github/workflows/test.yml`) runs the same suite on ubuntu, macOS and
+Windows with Python 3.11 and 3.14.
+
 Always run it with `-I` (isolated mode) so a planted `json.py` next to the
 scanned files can never be imported.
 
@@ -287,7 +290,6 @@ terminal escapes. Values of config keys matching `token`, `key`, `secret`,
   a Windows fixture and a Task Scheduler watcher snippet: issue #18. The file
   runs on Windows (no POSIX-only flags, UTF-8 output, `%TEMP%` counted as a
   web-writable folder) but its signature layer is POSIX-shaped.
-- A CI matrix on ubuntu, macOS and Windows: issue #19.
 - The post-MVP expansions from the known gaps below: issue #20.
 
 ## Known gaps

@@ -1,0 +1,57 @@
+"""Static checks that agentmd_guard.py keeps the rules in CLAUDE.md.
+
+The file is parsed with ``ast``; it is never imported or run here. These checks
+replace the manual grep for subprocess, urllib, http, socket, requests, eval and
+exec, and they do not trip on those words inside regex strings or messages.
+"""
+
+import ast
+import os
+import unittest
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SCRIPT = os.path.join(REPO, "agentmd_guard.py")
+
+# Every module the scanner may import. Adding one is a reviewed change to this list.
+ALLOWED_MODULES = {
+    "argparse", "base64", "binascii", "bisect", "contextlib", "dataclasses", "datetime",
+    "difflib", "json", "os", "re", "stat", "sys", "tempfile", "time", "tomllib", "unicodedata",
+}
+# Builtins that run code or import by name, which would get around the list above.
+FORBIDDEN_BUILTINS = {"eval", "exec", "compile", "__import__"}
+# os functions that start or replace processes ("no subprocesses" without importing subprocess).
+FORBIDDEN_OS_PREFIXES = ("system", "popen", "exec", "spawn", "posix_spawn", "fork", "startfile")
+
+
+class HygieneTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        with open(SCRIPT, encoding="utf-8") as fh:
+            cls.tree = ast.parse(fh.read(), SCRIPT)
+
+    def test_imports_are_on_the_allow_list(self):
+        bad = []
+        for node in ast.walk(self.tree):
+            if isinstance(node, ast.Import):
+                names = [a.name for a in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                names = [node.module or "."]
+            else:
+                continue
+            bad += [f"line {node.lineno}: {n}" for n in names if n.split(".")[0] not in ALLOWED_MODULES]
+        self.assertEqual(bad, [], "imports outside the allow-list")
+
+    def test_no_eval_exec_or_dynamic_import(self):
+        bad = [f"line {n.lineno}: {n.id}" for n in ast.walk(self.tree)
+               if isinstance(n, ast.Name) and n.id in FORBIDDEN_BUILTINS]
+        self.assertEqual(bad, [], "code-running builtins referenced")
+
+    def test_no_process_creation_through_os(self):
+        bad = [f"line {n.lineno}: os.{n.attr}" for n in ast.walk(self.tree)
+               if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name)
+               and n.value.id == "os" and n.attr.startswith(FORBIDDEN_OS_PREFIXES)]
+        self.assertEqual(bad, [], "process-creating os functions referenced")
+
+
+if __name__ == "__main__":
+    unittest.main()
