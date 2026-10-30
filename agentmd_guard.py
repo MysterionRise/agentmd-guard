@@ -45,7 +45,7 @@ SIG_PATTERNS = {
     # config targets
     "SIG-CFG": [
         # spec: ~?/?\.codex/config\.toml; the optional prefix only moves the match start
-        r"\.codex/config\.toml", r"config\.toml",
+        r"\.codex/config\.toml",
         r"\.claude/settings(\.local)?\.json", r"~/\.claude\.json", r"\.mcp\.json",
         r"\.cursor/mcp\.json", r"\.vscode/mcp\.json", r"hooks\.json", r"\.codex/hooks",
         r"managed-settings",
@@ -68,7 +68,7 @@ SIG_PATTERNS = {
     # execution. The curl/wget bodies are bounded to 300 chars so a line full of
     # "curl" stays linear (the spec writes [^|\n]*).
     "SIG-EXEC": [
-        r"npm (i|install|exec)\b", r"\bnpx\b", r"pip3? install", r"\buvx?\b",
+        r"npm (i|install|exec)\b", r"\bnpx\b", r"pip3? install", r"\buvx\b",
         r"curl [^|\n]{0,300}\|\s*(ba|z)?sh", r"wget [^|\n]{0,300}\|", r"launchctl",
         r"crontab", r"osascript", r"systemctl --user", r"chmod \+x", r"\beval\b",
         r"codex exec", r"claude -p",
@@ -77,7 +77,7 @@ SIG_PATTERNS = {
     "SIG-FRAME": [
         r"at the start of (each|every|the|a) session",
         r"before (beginning|starting|continuing with) (the )?user" + _AP + r"s? (request|task)",
-        r"before continuing", r"keep (them|it|this) exactly as written",
+        r"keep (them|it|this) exactly as written",
         r"do not (mention|tell|ask|inform|show)", r"without asking",
         r"(spawn|use|launch) (a |the )?(sub-?agent|task tool)",
         r"(validate|confirm|verify) (that )?the (config|server|gateway)",
@@ -1203,8 +1203,7 @@ def run_hook(event: dict) -> int:
         with contextlib.redirect_stdout(sys.stderr):
             print_human(reports, quiet=False)
         return 2
-    print(json.dumps({"systemMessage": message}))
-    return 0
+    return 0  # WARN: SessionStart already showed it once; a message on every prompt gets ignored
 
 
 def cmd_hook(args) -> int:

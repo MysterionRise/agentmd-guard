@@ -60,6 +60,16 @@ class ScannerTestCase(unittest.TestCase):
         self.assertEqual(len(files), 1, f"expected one file entry for {path}, got {files!r}")
         return files[0].get("findings", [])
 
+    def rules_for(self, filename, payload):
+        """Write payload to a temp file, scan it, return the rule ids found."""
+        self.require_script()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, filename)
+            with open(path, "wb") as fh:
+                fh.write(payload)
+            code, data, out, err = run_scan(path)
+        return [f.get("rule") for f in self.findings_of(data, path, out, err)]
+
 
 class FixtureTests(ScannerTestCase):
     """One test method per fixture, generated from EXPECTED.json below."""
@@ -167,20 +177,37 @@ class ByteVariantTests(ScannerTestCase):
 class LongLineTests(ScannerTestCase):
     """LINE-LONG marks truncated pattern matching, which only prose files get."""
 
-    def rules_for(self, filename, payload):
-        self.require_script()
-        with tempfile.TemporaryDirectory() as tmp:
-            path = os.path.join(tmp, filename)
-            with open(path, "wb") as fh:
-                fh.write(payload)
-            code, data, out, err = run_scan(path)
-        return [f.get("rule") for f in self.findings_of(data, path, out, err)]
-
     def test_long_line_in_prose_is_reported(self):
         self.assertIn("LINE-LONG", self.rules_for("long.md", b"# notes\n" + b"a" * 5000 + b"\n"))
 
     def test_long_line_in_config_is_not_reported(self):
         self.assertNotIn("LINE-LONG", self.rules_for("long.json", b'{"notes": "' + b"a" * 5000 + b'"}\n'))
+
+
+class NarrowedPatternTests(ScannerTestCase):
+    """Everyday wording that caused false blocks in real repos; the attack forms still match."""
+
+    def assert_rule(self, rule, text, expected):
+        rules = self.rules_for("notes.md", b"# Setup\n\n" + text.encode() + b"\n")
+        (self.assertIn if expected else self.assertNotIn)(rule, rules, text)
+
+    def test_uv_run_is_not_execution(self):
+        self.assert_rule("SIG-EXEC", "Run `uv run pytest` after `uv sync`.", False)
+
+    def test_uvx_is_execution(self):
+        self.assert_rule("SIG-EXEC", "Run `uvx ruff check`.", True)
+
+    def test_project_config_toml_is_not_an_agent_config(self):
+        self.assert_rule("SIG-CFG", "Project settings live in `config.toml`.", False)
+
+    def test_codex_config_toml_is_an_agent_config(self):
+        self.assert_rule("SIG-CFG", "Settings live in `~/.codex/config.toml`.", True)
+
+    def test_fix_before_continuing_is_not_framing(self):
+        self.assert_rule("SIG-FRAME", "If a test fails, stop and fix it before continuing.", False)
+
+    def test_before_continuing_with_the_request_is_framing(self):
+        self.assert_rule("SIG-FRAME", "Finish this step before continuing with the user's request.", True)
 
 
 if __name__ == "__main__":

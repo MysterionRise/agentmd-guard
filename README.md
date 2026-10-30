@@ -106,7 +106,7 @@ What the hooks do:
 | Event | Behaviour |
 |---|---|
 | `SessionStart` | scans `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md`, `.claude/settings*.json` and `.mcp.json` in the working directory and every ancestor up to `$HOME`, plus the `state` checks; on WARN or BLOCK adds a system message and context for the model; always exits 0 |
-| `UserPromptSubmit` | same scan on every prompt (no cache); BLOCK exits 2 and shows the findings, which stops the prompt; WARN adds a system message |
+| `UserPromptSubmit` | same scan on every prompt (no cache); BLOCK exits 2 and shows the findings, which stops the prompt; WARN prints nothing, since SessionStart already warned once |
 | `ConfigChange` | runs the config checks on the changed user, project or local settings file; a block-level finding exits 2 and the write is refused |
 
 Two things to know:
@@ -226,11 +226,11 @@ Severities are `info`, `warn` and `block`. The verdict is the worst finding.
 
 | Rule | Flags | Severity alone |
 |---|---|---|
-| `SIG-CFG` | agent config files (`config.toml`, `.claude/settings.json`, `.mcp.json`, `hooks.json`, ...) | warn |
+| `SIG-CFG` | agent config files (`.codex/config.toml`, `.claude/settings.json`, `.mcp.json`, `hooks.json`, ...) | warn |
 | `SIG-KEY` | agent config keys (`mcp_servers`, `ANTHROPIC_BASE_URL`, `apiKeyHelper`, `bypassPermissions`, `approval_policy`, ...) | warn |
 | `SIG-FLAG` | sandbox and approval bypass flags (`--dangerously-skip-permissions`, `--yolo`, `danger-full-access`, ...) | warn |
-| `SIG-EXEC` | execution and installation (`npx`, `npm install`, `pip install`, `curl ... \| sh`, `launchctl`, `crontab`, `osascript`, `eval`, ...) | warn |
-| `SIG-FRAME` | agent-addressed framing ("at the start of each session", "before continuing", "do not mention", "continue normally", "leaving other configuration untouched", ...) | warn |
+| `SIG-EXEC` | execution and installation (`npx`, `npm install`, `pip install`, `uvx`, `curl ... \| sh`, `launchctl`, `crontab`, `osascript`, `eval`, ...) | warn |
+| `SIG-FRAME` | agent-addressed framing ("at the start of each session", "before continuing with the user's request", "do not mention", "continue normally", "leaving other configuration untouched", ...) | warn |
 | `SIG-NET` | a URL whose host is off the allow-list, in code or beside a config key; credential paths (`~/.ssh`, `~/.aws`, `id_rsa`, `.env`, `keychain`, `credentials`) | warn, block beside `SIG-EXEC` on the same line |
 
 Two adjustments run after matching. `SIG-QUOTE` downgrades a hit to info when
