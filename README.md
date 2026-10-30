@@ -277,7 +277,7 @@ reaches block only through the combination.
 | `FILE-TOO-LARGE` | over 2 MB; not scanned | info |
 | `FILE-BINARY` | a NUL byte in the first 8 KB; not scanned | info |
 | `FILE-ENCODING` | not valid UTF-8; undecodable bytes were replaced | warn |
-| `LINE-LONG` | a line over 4,000 characters; only the first 4,000 were pattern-matched | warn |
+| `LINE-LONG` | a line over 4,000 characters in an instruction file; only the first 4,000 were pattern-matched (config files are parsed whole, so never) | warn |
 
 Every printed string has characters in Unicode categories Cc, Cf, Cs, Co, Cn,
 Zl and Zp rendered as `U+XXXX`, so nothing can hide from the reader or inject

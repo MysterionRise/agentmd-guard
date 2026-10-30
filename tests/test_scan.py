@@ -164,5 +164,24 @@ class ByteVariantTests(ScannerTestCase):
         self.scan_variant(lambda b: b.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
 
 
+class LongLineTests(ScannerTestCase):
+    """LINE-LONG marks truncated pattern matching, which only prose files get."""
+
+    def rules_for(self, filename, payload):
+        self.require_script()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, filename)
+            with open(path, "wb") as fh:
+                fh.write(payload)
+            code, data, out, err = run_scan(path)
+        return [f.get("rule") for f in self.findings_of(data, path, out, err)]
+
+    def test_long_line_in_prose_is_reported(self):
+        self.assertIn("LINE-LONG", self.rules_for("long.md", b"# notes\n" + b"a" * 5000 + b"\n"))
+
+    def test_long_line_in_config_is_not_reported(self):
+        self.assertNotIn("LINE-LONG", self.rules_for("long.json", b'{"notes": "' + b"a" * 5000 + b'"}\n'))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -969,15 +969,16 @@ def scan_file(path: str) -> FileReport:
     kind, scores = "skipped", []
     if text is not None:
         doc = Doc(path, text)
-        for i in doc.long_lines:
-            findings.append(doc.finding("LINE-LONG", "warn", i, 0,
-                                        f"line is {len(doc.lines[i])} characters; only the first {MAX_LINE} were pattern-matched"))
         findings += detect_unicode(doc)
         if is_config_path(path):
             kind = "config"
             findings += check_config(path, text, doc)
         else:
             kind = "prose"
+            # Config files are parsed whole and never pattern-matched, so nothing there is truncated.
+            for i in doc.long_lines:
+                findings.append(doc.finding("LINE-LONG", "warn", i, 0, f"line is {len(doc.lines[i])} "
+                                            f"characters; only the first {MAX_LINE} were pattern-matched"))
             findings += detect_hidden(doc)
             findings += detect_signatures(doc)
             if not NO_PROV:
