@@ -303,3 +303,5 @@ terminal escapes. Values of config keys matching `token`, `key`, `secret`,
 - No quarantine check yet: on macOS, `xattr -p com.apple.quarantine FILE` tells you which browser saved a file; the MVP does not call it so that the tool stays free of subprocesses.
 - No Downloads watcher in the code yet; the README has launchd and systemd snippets to save by hand.
 - Blocked `ConfigChange` events show no message in Claude Code; look in `~/.claude/agentmd-guard.log`.
+- A WARN-level file planted *after* a session starts is not re-surfaced on later prompts: the `UserPromptSubmit` hook stays silent on WARN so it does not nag every prompt about static repo files, while `SessionStart` already reported whatever was present at launch. BLOCK-severity findings still interrupt every prompt, so a mid-session planted file is missed only if it reaches WARN and no higher.
+- Trusted install one-liners (`curl … | sh` from rustup, uv, nvm, ollama and the like) BLOCK, because the download host is off the allow-list and the pipe-to-shell is a `SIG-EXEC` hit on the same line — the same shape as the supply-chain attack the rule exists for. Only `github.com` is exempt.

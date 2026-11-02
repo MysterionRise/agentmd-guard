@@ -345,9 +345,11 @@ def is_config_path(path: str) -> bool:
 def _wanted(parent: str, name: str, all_md: bool) -> bool:
     if name in SCAN_NAMES or (os.path.basename(parent), name) in SCAN_PARENT_NAMES:
         return True
-    if name.endswith(".mdc") and os.path.basename(parent) == "rules" and \
-            os.path.basename(os.path.dirname(parent)) == ".cursor":
-        return True
+    if name.endswith(".mdc"):
+        # any *.mdc under a .cursor/rules tree, nested subdirs included (SPEC §3.1)
+        parts = parent.replace("\\", "/").split("/")
+        if any(parts[i] == ".cursor" and parts[i + 1] == "rules" for i in range(len(parts) - 1)):
+            return True
     return all_md and name.endswith(".md")
 
 
@@ -1018,7 +1020,7 @@ def worst_line(report: FileReport) -> str:
         if len(reasons) < 2 and f.reason not in reasons:
             reasons.append(f.reason)
     where = f"L{first.line} " if first.line else ""
-    return f'worst: {where}"{clean(first.section)}" — {" + ".join(rules)}: {"; ".join(reasons)}'
+    return f'worst: {where}"{clean(first.section)}" — {" + ".join(rules)}: {clean("; ".join(reasons))}'
 
 
 def closing_lines(report: FileReport, with_path: bool) -> list[str]:
@@ -1028,7 +1030,7 @@ def closing_lines(report: FileReport, with_path: bool) -> list[str]:
     if verdict == "CLEAN":
         # The spec's CLEAN example is a single line, so CLEAN gets no worst/next lines.
         if report.kind == "skipped":
-            note = "not scanned: " + "; ".join(f.reason for f in report.findings) if report.findings else "nothing scanned"
+            note = "not scanned: " + clean("; ".join(f.reason for f in report.findings)) if report.findings else "nothing scanned"
         elif report.kind == "config":
             note = 'no risky configuration found — known checks only, see "Known gaps" in README.'
         else:
@@ -1180,7 +1182,13 @@ def run_hook(event: dict) -> int:
         return 0
     cwd = str(event.get("cwd") or os.getcwd())
     reports: list[FileReport] = []
+    seen, targets = set(), []
     for p in hook_targets(cwd) + state_paths(cwd)[0]:
+        rp = os.path.realpath(p)  # cwd's own .claude/settings.json is in both lists; scan it once
+        if rp not in seen:
+            seen.add(rp)
+            targets.append(p)
+    for p in targets:
         if time.monotonic() - started > HOOK_BUDGET:
             if name == "SessionStart":
                 return 0
@@ -1324,13 +1332,18 @@ def hook_install(remove: bool) -> int:
         return 3
     exists = os.path.lexists(settings_path)
     mode = stat.S_IMODE(os.lstat(settings_path).st_mode) if exists else 0o600
-    stamp = time.strftime("%Y%m%d-%H%M%S")
+    backup = ""
     if exists:
-        _write_exclusive(f"{settings_path}.bak-{stamp}", old_text, mode)
-    tmp = os.path.join(directory, f".settings.json.tmp-{os.getpid()}")
+        stamp, n = time.strftime("%Y%m%d-%H%M%S"), 0
+        backup = f"{settings_path}.bak-{stamp}"
+        while os.path.lexists(backup):  # a second install in the same second must not clobber or crash
+            n += 1
+            backup = f"{settings_path}.bak-{stamp}.{n}"
+        _write_exclusive(backup, old_text, mode)
+    tmp = os.path.join(directory, f".settings.json.tmp-{os.getpid()}-{time.time_ns()}")  # unique: no stale-file crash
     _write_exclusive(tmp, new_text, mode)
     os.replace(tmp, settings_path)
-    print(f"written {settings_path}" + (f" (backup: {settings_path}.bak-{stamp})" if exists else ""))
+    print(f"written {settings_path}" + (f" (backup: {backup})" if exists else ""))
     print(CAVEAT)
     return 0
 

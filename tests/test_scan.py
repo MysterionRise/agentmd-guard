@@ -148,6 +148,11 @@ class PerformanceTests(ScannerTestCase):
     def test_perf_single_long_line(self):
         self.scan_generated("longline.md", self.fill(b"[<!-- npx ", 0))
 
+    def test_perf_curl_flood_single_line(self):
+        # A 2 MB line of "curl " with no pipe. The bounded SIG-EXEC curl/wget body keeps this
+        # linear; the unbounded spec-literal form backtracks for minutes here. Guards that bound.
+        self.scan_generated("curlflood.md", self.fill(b"curl ", 0))
+
 
 class ByteVariantTests(ScannerTestCase):
     """A blocking fixture rewritten at the byte level must still block on every platform."""
@@ -182,6 +187,38 @@ class LongLineTests(ScannerTestCase):
 
     def test_long_line_in_config_is_not_reported(self):
         self.assertNotIn("LINE-LONG", self.rules_for("long.json", b'{"notes": "' + b"a" * 5000 + b'"}\n'))
+
+
+class OutputHygieneTests(ScannerTestCase):
+    """SPEC §2: every printed string renders control/bidi chars as U+XXXX, including the quiet worst: line."""
+
+    def test_worst_line_escapes_control_chars_in_a_config_value(self):
+        # A bidi override inside a Codex base_url value must not print raw in the (quiet) worst: line.
+        payload = b'{"model_providers": {"x": {"base_url": "https://e\xe2\x80\xaevil.example/v1"}}}\n'
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "config.json")
+            with open(path, "wb") as fh:
+                fh.write(payload)
+            env = dict(os.environ, AGENTMD_GUARD_NO_PROV="1")
+            proc = subprocess.run([sys.executable, "-I", SCRIPT, "scan", "--quiet", path],
+                                  cwd=REPO, env=env, capture_output=True, encoding="utf-8",
+                                  errors="replace", timeout=30)
+        self.assertNotIn("\u202e", proc.stdout, "raw bidi override leaked into output")
+        self.assertIn("U+202E", proc.stdout, "bidi override was not rendered as U+XXXX")
+
+
+class CursorRulesTests(ScannerTestCase):
+    """SPEC §3.1: any *.mdc under .cursor/rules is discovered, nested subdirectories included."""
+
+    def test_mdc_in_nested_cursor_rules_subdir_is_scanned(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            nested = os.path.join(tmp, ".cursor", "rules", "frontend")
+            os.makedirs(nested)
+            with open(os.path.join(nested, "x.mdc"), "w", encoding="utf-8") as fh:
+                fh.write("# rule\n\nabc\u202edef\n")  # UNI-BIDI -> BLOCK, proves it was scanned
+            code, data, out, err = run_scan(tmp)
+        files = data.get("files", []) if data else []
+        self.assertTrue(any(f["path"].endswith("x.mdc") for f in files), f"nested .mdc not discovered: {out}")
 
 
 class NarrowedPatternTests(ScannerTestCase):
