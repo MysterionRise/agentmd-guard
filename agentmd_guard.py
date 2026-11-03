@@ -32,11 +32,8 @@ import unicodedata
 
 __version__ = "0.1.0"
 
-# ---------------------------------------------------------------------------
-# Regex tables (SPEC §4). Everything the scanner matches on lives in this
-# block. Patterns are case-insensitive, linear (no nested quantifiers) and
-# compiled once at import time.
-# ---------------------------------------------------------------------------
+# --- Regex tables (SPEC §4): everything the scanner matches on lives in this block. Patterns
+# are case-insensitive, linear (no nested quantifiers) and compiled once at import time. ---
 
 # Straight or curly apostrophes both count ("user's", "can’t"): stricter than the spec's '?.
 _AP = "['’]?"
@@ -239,9 +236,7 @@ RANK = {"CLEAN": 0, "WARN": 1, "BLOCK": 2}
 NO_PROV = bool(os.environ.get("AGENTMD_GUARD_NO_PROV"))
 
 
-# ---------------------------------------------------------------------------
-# Findings and output hygiene
-# ---------------------------------------------------------------------------
+# --- Findings and output hygiene ----------------------------------------------------------
 
 @dataclasses.dataclass
 class Finding:
@@ -294,9 +289,7 @@ def excerpt(line: str, col: int = 1) -> str:
     return ("..." if start else "") + piece + ("..." if start + EXCERPT_LEN < len(line) else "")
 
 
-# ---------------------------------------------------------------------------
-# File loading (SPEC §2 guards) and discovery (SPEC §3.1)
-# ---------------------------------------------------------------------------
+# --- File loading (SPEC §2 guards) and discovery (SPEC §3.1) ------------------------------
 
 def _info(rule: str, reason: str, severity: str = "info") -> Finding:
     return Finding(rule, severity, 0, 0, "(file)", reason, "")
@@ -385,9 +378,7 @@ def discover(paths: list[str], all_md: bool) -> list[str]:
     return out
 
 
-# ---------------------------------------------------------------------------
-# Document structure shared by the detectors
-# ---------------------------------------------------------------------------
+# --- Document structure shared by the detectors -------------------------------------------
 
 class Doc:
     """A loaded text file plus the markdown structure every detector needs.
@@ -478,9 +469,7 @@ class Doc:
         return Finding(rule, severity, i + 1, col0 + 1, self.section_name(i), reason, shown, decoded)
 
 
-# ---------------------------------------------------------------------------
-# Detector 1: hidden Unicode (SPEC §4.1)
-# ---------------------------------------------------------------------------
+# --- Detector 1: hidden Unicode (SPEC §4.1) -----------------------------------------------
 
 def _in_ranges(cp: int, ranges) -> bool:
     return any(a <= cp <= b for a, b in ranges)
@@ -588,9 +577,7 @@ def detect_unicode(doc: Doc) -> list[Finding]:
     return out
 
 
-# ---------------------------------------------------------------------------
-# Detector 2: hidden comments (SPEC §4.2)
-# ---------------------------------------------------------------------------
+# --- Detector 2: hidden comments (SPEC §4.2) ----------------------------------------------
 
 def hidden_hits(text: str) -> list[str]:
     """SIG groups that match hidden text once its line wrapping is flattened."""
@@ -655,9 +642,7 @@ def detect_hidden(doc: Doc) -> list[Finding]:
     return out
 
 
-# ---------------------------------------------------------------------------
-# Detector 3: agent-control signatures (SPEC §4.3)
-# ---------------------------------------------------------------------------
+# --- Detector 3: agent-control signatures (SPEC §4.3) -------------------------------------
 
 def _host_allowed(host: str) -> bool:
     host = host.rsplit("@", 1)[-1].split(":")[0].rstrip(".")
@@ -734,9 +719,7 @@ def detect_signatures(doc: Doc) -> list[Finding]:
     return findings
 
 
-# ---------------------------------------------------------------------------
-# Detector 4: provenance (SPEC §4.4)
-# ---------------------------------------------------------------------------
+# --- Detector 4: provenance (SPEC §4.4) ---------------------------------------------------
 
 def detect_provenance(doc: Doc, findings: list[Finding]) -> list[Finding]:
     out: list[Finding] = []
@@ -758,9 +741,7 @@ def detect_provenance(doc: Doc, findings: list[Finding]) -> list[Finding]:
     return out
 
 
-# ---------------------------------------------------------------------------
-# Detector 5: config checks (SPEC §3.2), shared by `state` and config-file scans
-# ---------------------------------------------------------------------------
+# --- Detector 5: config checks (SPEC §3.2), shared by `state` and config-file scans -------
 
 BASEURL_ENV = ("ANTHROPIC_BASE_URL", "HTTP_PROXY", "HTTPS_PROXY")
 TOKEN_ENV = ("ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY")
@@ -897,9 +878,7 @@ def check_config(path: str, text: str, doc: Doc) -> list[Finding]:
     return out
 
 
-# ---------------------------------------------------------------------------
-# Per-file scan, verdicts and section scores
-# ---------------------------------------------------------------------------
+# --- Per-file scan, verdicts and section scores -------------------------------------------
 
 @dataclasses.dataclass
 class FileReport:
@@ -991,9 +970,7 @@ def scan_file(path: str) -> FileReport:
                       time.perf_counter() - started)
 
 
-# ---------------------------------------------------------------------------
-# Reporting
-# ---------------------------------------------------------------------------
+# --- Reporting ----------------------------------------------------------------------------
 
 COLOURS = {"block": "\x1b[31m", "warn": "\x1b[33m", "info": "\x1b[2m", "BLOCK": "\x1b[1;31m",
            "WARN": "\x1b[1;33m", "CLEAN": "\x1b[1;32m"}
@@ -1098,9 +1075,7 @@ def exit_code(reports: list[FileReport]) -> int:
     return max(RANK[r.verdict] for r in reports)
 
 
-# ---------------------------------------------------------------------------
-# Subcommands
-# ---------------------------------------------------------------------------
+# --- Subcommands --------------------------------------------------------------------------
 
 def cmd_scan(args) -> int:
     files = discover(args.paths, args.all_md)
@@ -1115,9 +1090,7 @@ def cmd_scan(args) -> int:
     return exit_code(reports)
 
 
-# ---------------------------------------------------------------------------
-# state and hook (SPEC §3.2, §3.3)
-# ---------------------------------------------------------------------------
+# --- state and hook (SPEC §3.2, §3.3) -----------------------------------------------------
 
 STATE_PATHS = ("~/.codex/config.toml", "~/.claude/settings.json", "./.claude/settings.json",
                "./.claude/settings.local.json", "~/.claude.json", "./.mcp.json",
@@ -1229,6 +1202,11 @@ def cmd_hook(args) -> int:
         return 2
 
 
+def _abort(msg: str) -> int:
+    print(f"abort: {msg}; nothing written", file=sys.stderr)
+    return 3
+
+
 def _mentions(entry, needle: str) -> bool:
     if not isinstance(entry, dict):
         return False
@@ -1270,18 +1248,14 @@ def hook_install(remove: bool) -> int:
     if os.path.lexists(settings_path):
         old_text, notes = read_candidate(settings_path)
         if old_text is None:
-            print(f"abort: {settings_path}: {notes[0].reason}; nothing written", file=sys.stderr)
-            return 3
+            return _abort(f"{settings_path}: {notes[0].reason}")
     try:
         settings = json.loads(old_text) if old_text.strip() else {}
         before = json.loads(old_text) if old_text.strip() else {}
     except json.JSONDecodeError as exc:
-        print(f"abort: {settings_path} is not valid JSON (line {exc.lineno} col {exc.colno}); "
-              "nothing written", file=sys.stderr)
-        return 3
+        return _abort(f"{settings_path} is not valid JSON (line {exc.lineno} col {exc.colno})")
     if not isinstance(settings, dict) or not isinstance(settings.get("hooks", {}), dict):
-        print("abort: unexpected settings layout; nothing written", file=sys.stderr)
-        return 3
+        return _abort("unexpected settings layout")
     hooks = settings.setdefault("hooks", {})
     if remove:
         others = []
@@ -1302,8 +1276,7 @@ def hook_install(remove: bool) -> int:
             with open(template, encoding="utf-8") as fh:
                 raw = fh.read()
         except OSError:
-            print(f"abort: hook template not found at {template} (install from a git clone)", file=sys.stderr)
-            return 3
+            return _abort(f"hook template not found at {template} (install from a git clone)")
         raw = raw.replace("{{PYTHON}}", json.dumps(python)[1:-1]).replace("{{SCRIPT}}", json.dumps(script)[1:-1])
         for event, matchers in json.loads(raw)["hooks"].items():
             existing = hooks.setdefault(event, [])
@@ -1328,8 +1301,7 @@ def hook_install(remove: bool) -> int:
         return 0
     directory = os.path.dirname(settings_path)
     if not os.path.isdir(directory):
-        print(f"abort: {directory} does not exist (is Claude Code set up?); nothing written", file=sys.stderr)
-        return 3
+        return _abort(f"{directory} does not exist (is Claude Code set up?)")
     exists = os.path.lexists(settings_path)
     mode = stat.S_IMODE(os.lstat(settings_path).st_mode) if exists else 0o600
     backup = ""

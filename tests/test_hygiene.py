@@ -21,13 +21,27 @@ ALLOWED_MODULES = {
 FORBIDDEN_BUILTINS = {"eval", "exec", "compile", "__import__"}
 # os functions that start or replace processes ("no subprocesses" without importing subprocess).
 FORBIDDEN_OS_PREFIXES = ("system", "popen", "exec", "spawn", "posix_spawn", "fork", "startfile")
+# CLAUDE.md: roughly 1,200-1,450 lines, hard ceiling 1,500.
+MAX_LINES = 1500
 
 
 class HygieneTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         with open(SCRIPT, encoding="utf-8") as fh:
-            cls.tree = ast.parse(fh.read(), SCRIPT)
+            cls.source = fh.read()
+        cls.tree = ast.parse(cls.source, SCRIPT)
+
+    def test_line_budget(self):
+        n = self.source.count("\n")
+        self.assertLessEqual(n, MAX_LINES, f"agentmd_guard.py is {n} lines; CLAUDE.md caps it at {MAX_LINES}")
+
+    def test_grammar_is_python_3_9_compatible(self):
+        """Best effort: keeps the Python version guard reachable, since a 3.10+ statement would be
+        a SyntaxError before line 1 runs. Statement-level syntax (match, except*, type X = ...) is
+        rejected on every CI interpreter; 3.12 f-string nesting is accepted by 3.14's parser and is
+        caught only by the 3.11 jobs and the 3.9 guard step in CI."""
+        ast.parse(self.source, SCRIPT, feature_version=(3, 9))
 
     def test_imports_are_on_the_allow_list(self):
         bad = []

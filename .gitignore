@@ -1,3 +1,5 @@
 .venv/
 __pycache__/
 *.pyc
+SHA256SUMS
+RELEASE_NOTES.md
