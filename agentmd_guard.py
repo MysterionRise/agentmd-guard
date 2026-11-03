@@ -266,12 +266,9 @@ class Finding:
     decoded: str | None = None
 
     def as_json(self) -> dict:
-        return {
-            "rule": self.rule, "severity": self.severity, "line": self.line, "col": self.col,
-            "section": clean(self.section), "reason": clean(self.reason),
-            "excerpt": clean(self.excerpt),
-            "decoded": clean(self.decoded) if self.decoded is not None else None,
-        }
+        return {"rule": self.rule, "severity": self.severity, "line": self.line, "col": self.col,
+                "section": clean(self.section), "reason": clean(self.reason), "excerpt": clean(self.excerpt),
+                "decoded": clean(self.decoded) if self.decoded is not None else None}
 
 
 def clean(s: str | None) -> str:
@@ -949,11 +946,8 @@ class FileReport:
         return sum(1 for f in self.findings if f.severity == severity)
 
     def as_json(self) -> dict:
-        return {
-            "path": clean(self.path), "verdict": self.verdict, "provenance": self.provenance,
-            "findings": [f.as_json() for f in self.findings],
-            "section_scores": self.section_scores,
-        }
+        return {"path": clean(self.path), "verdict": self.verdict, "provenance": self.provenance,
+                "findings": [f.as_json() for f in self.findings], "section_scores": self.section_scores}
 
 
 def in_download_dir(path: str) -> bool:
@@ -1407,6 +1401,12 @@ def version_line() -> str:
     return f"agentmd-guard {__version__}  sha256 {digest}  {path}  python {sys.version.split()[0]}"
 
 
+class VersionAction(argparse.Action):  # argparse's own version action re-wraps the line at 80 columns
+    def __call__(self, parser, namespace, values, option_string=None):
+        print(version_line())
+        parser.exit()
+
+
 def build_parser() -> Parser:
     parser = Parser(
         prog="agentmd_guard.py",
@@ -1415,7 +1415,8 @@ def build_parser() -> Parser:
                     "settings. Offline, read-only, nothing is executed.",
         epilog="exit codes: 0 CLEAN, 1 WARN, 2 BLOCK (worst file wins), 3 usage error or nothing scanned",
     )
-    parser.add_argument("--version", action="version", version=version_line())
+    parser.add_argument("--version", action=VersionAction, nargs=0,
+                        help="print the version, the sha256 of this file, its path and the Python it runs on")
     sub = parser.add_subparsers(dest="command", metavar="COMMAND")
     scan = sub.add_parser("scan", help="scan files or folders and print findings")
     scan.add_argument("paths", nargs="+", metavar="PATH", help="file, or folder to walk for instruction and config files")

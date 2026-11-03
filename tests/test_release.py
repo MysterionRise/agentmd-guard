@@ -31,6 +31,7 @@ class VersionTests(unittest.TestCase):
     def test_version_line_identifies_the_running_copy(self):
         proc = run("--version")
         self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(len(proc.stdout.strip().splitlines()), 1, proc.stdout)  # one line, never re-wrapped
         tokens = proc.stdout.split()  # positional from both ends: the path may contain spaces
         self.assertEqual(tokens[:3], ["agentmd-guard", pyproject_version(), "sha256"])
         with open(SCRIPT, "rb") as fh:
