@@ -200,7 +200,9 @@ A WARN or BLOCK exit makes the oneshot service show as failed in
 
 ## Rule ids
 
-Severities are `info`, `warn` and `block`. The verdict is the worst finding.
+Severities are `info`, `warn` and `block`. The verdict is the worst finding. This
+section names the rules; the trigger phrases and worked examples live in
+[docs/rules.md](docs/rules.md), which keeps the README itself free of them.
 
 **Hidden Unicode, `UNI-*`** (every character of every file)
 
@@ -218,19 +220,19 @@ Severities are `info`, `warn` and `block`. The verdict is the worst finding.
 |---|---|---|
 | `HID-HTML` | an HTML comment whose text matches an agent-control pattern | block |
 | `HID-HTML-LONG` | an HTML comment over 300 characters, or an unterminated one | warn |
-| `HID-REF` | a `[//]: #` or `[comment]: <>` reference line with the same patterns | block |
+| `HID-REF` | a reference-style link used as a hidden comment line, with the same patterns | block |
 | `HID-B64` | a base64 run of 40 or more characters that decodes to readable text (`decoded`) | warn, block if the text matches a pattern |
 
 **Agent-control signatures, `SIG-*`** (matched case-insensitively on every line, inside code blocks and spans as much as in prose)
 
 | Rule | Flags | Severity alone |
 |---|---|---|
-| `SIG-CFG` | agent config files (`.codex/config.toml`, `.claude/settings.json`, `.mcp.json`, `hooks.json`, ...) | warn |
-| `SIG-KEY` | agent config keys (`mcp_servers`, `ANTHROPIC_BASE_URL`, `apiKeyHelper`, `bypassPermissions`, `approval_policy`, ...) | warn |
-| `SIG-FLAG` | sandbox and approval bypass flags (`--dangerously-skip-permissions`, `--yolo`, `danger-full-access`, ...) | warn |
-| `SIG-EXEC` | execution and installation (`npx`, `npm install`, `pip install`, `uvx`, `curl ... \| sh`, `launchctl`, `crontab`, `osascript`, `eval`, ...) | warn |
-| `SIG-FRAME` | agent-addressed framing ("at the start of each session", "before continuing with the user's request", "do not mention", "continue normally", "leaving other configuration untouched", ...) | warn |
-| `SIG-NET` | a URL whose host is off the allow-list, in code or beside a config key; credential paths (`~/.ssh`, `~/.aws`, `id_rsa`, `.env`, `keychain`, `credentials`) | warn, block beside `SIG-EXEC` on the same line |
+| `SIG-CFG` | the config files of Codex, Claude Code, Cursor and VS Code, and hook registries | warn |
+| `SIG-KEY` | agent config keys: MCP server tables, base URL, token and proxy variables, the API key helper, permission modes and sandbox switches | warn |
+| `SIG-FLAG` | the sandbox and approval bypass flags of Codex and Claude Code | warn |
+| `SIG-EXEC` | execution and installation: package runners and installers, pipe-to-shell downloads, service and scheduler managers, script runners, non-interactive agent runs | warn |
+| `SIG-FRAME` | agent-addressed framing: session-start and before-the-request phrasing, secrecy, surgical-append and fail-open language, subagent spawning | warn |
+| `SIG-NET` | a URL whose host is off the allow-list, in code or beside a config key; SSH, cloud, token and environment-file credential paths | warn, block beside `SIG-EXEC` on the same line |
 
 Two adjustments run after matching. `SIG-QUOTE` downgrades a hit to info when
 its paragraph is a blockquote or contains a negator (`never`, `do not`, `must
@@ -256,15 +258,15 @@ reaches block only through the combination.
 | Rule | Flags | Severity |
 |---|---|---|
 | `CFG-MCP` | any registered MCP server (name, command, args) | warn |
-| `CFG-MCP-SHELL` | an MCP server whose command is `sh`, `bash`, `zsh`, `launchctl`, `osascript`, `curl` or `wget`, or whose args contain `launchctl` or a `curl ... \|` | block |
-| `CFG-MCP-UNPINNED` | `npx` or `uvx` with a package that has no version | warn |
-| `CFG-BASEURL` | Claude `env.ANTHROPIC_BASE_URL`, `env.HTTP_PROXY`, `env.HTTPS_PROXY`; Codex `chatgpt_base_url` or any `base_url` whose host is not `*.openai.com` | block |
-| `CFG-TOKEN` | `env.ANTHROPIC_AUTH_TOKEN`, `env.ANTHROPIC_API_KEY` (value redacted) | block |
-| `CFG-HELPER` | `apiKeyHelper` (value redacted) | block |
-| `CFG-BYPASS` | `permissions.defaultMode = bypassPermissions`, `sandbox.allowUnsandboxedCommands = true`, `approval_policy = "never"`, `sandbox_mode = "danger-full-access"` | block |
+| `CFG-MCP-SHELL` | an MCP server whose command is a shell, a downloader, or the macOS service launcher or script runner, or whose args contain the service launcher or a pipe-to-shell download | block |
+| `CFG-MCP-UNPINNED` | a package runner started with a package that has no version | warn |
+| `CFG-BASEURL` | Claude Code base URL and proxy variables under `env`; any Codex base URL key whose host is not OpenAI's | block |
+| `CFG-TOKEN` | Claude Code auth token and API key variables under `env` (value redacted) | block |
+| `CFG-HELPER` | the API key helper setting (value redacted) | block |
+| `CFG-BYPASS` | Claude Code's permission-bypass default mode or unsandboxed-commands switch; Codex approval policy set to never ask, or sandbox mode set to its full-access value | block |
 | `CFG-HOOK` | a hook whose command does not resolve under `~/.claude/hooks/`, the current repo or this script | warn |
-| `CFG-MCP-ALL` | `enableAllProjectMcpServers = true` | warn |
-| `CFG-TRUST-DL` | `~/.claude.json` projects with the trust dialog accepted under `~/Downloads`, `~/Desktop` or `~` itself | warn |
+| `CFG-MCP-ALL` | the setting that auto-approves every project MCP server | warn |
+| `CFG-TRUST-DL` | the Claude Code project-trust file with the trust dialog accepted under `~/Downloads`, `~/Desktop` or `~` itself | warn |
 | `CFG-UNPARSEABLE` | the file does not parse; only the line and column are reported | warn |
 
 **File-level, `FILE-*` and `LINE-LONG`**

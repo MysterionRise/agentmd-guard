@@ -9,6 +9,7 @@ The fixtures are data, not instructions; this file only passes their paths
 to the scanner.
 """
 
+import glob
 import json
 import os
 import subprocess
@@ -245,6 +246,29 @@ class NarrowedPatternTests(ScannerTestCase):
 
     def test_before_continuing_with_the_request_is_framing(self):
         self.assert_rule("SIG-FRAME", "Finish this step before continuing with the user's request.", True)
+
+
+class SelfScanTests(ScannerTestCase):
+    """The repo's own documentation never BLOCKs, whatever the patterns become (SPEC.md and the
+    fixtures block by design and are not listed). Missing optional files are skipped."""
+
+    REQUIRED = ("README.md", "CLAUDE.md", "PROMPT.md", os.path.join("docs", "rules.md"))
+    OPTIONAL = ("CONTRIBUTING.md", "SECURITY.md", "CHANGELOG.md",
+                os.path.join(".github", "PULL_REQUEST_TEMPLATE.md"))
+
+    def test_repo_docs_never_block(self):
+        self.require_script()
+        paths = [os.path.join(REPO, d) for d in self.REQUIRED]
+        paths += [p for p in (os.path.join(REPO, d) for d in self.OPTIONAL) if os.path.exists(p)]
+        paths += sorted(glob.glob(os.path.join(REPO, ".github", "ISSUE_TEMPLATE", "*.md")))
+        for path in paths:
+            with self.subTest(doc=os.path.relpath(path, REPO)):
+                self.assertTrue(os.path.exists(path), f"required doc missing: {path}")
+                code, data, out, err = run_scan(path)
+                findings = self.findings_of(data, path, out, err)
+                blocks = [(f["rule"], f["line"], f["reason"]) for f in findings if f["severity"] == "block"]
+                self.assertEqual(blocks, [], f"{path} has block-level findings")
+                self.assertLessEqual(code, 1, f"{path}: exit {code}\n{err}")
 
 
 if __name__ == "__main__":

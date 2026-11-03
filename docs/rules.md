@@ -1,0 +1,171 @@
+# What each rule matches
+
+This file lists the literal phrases behind every rule id, so you can see why a line was
+flagged. Scanning this file produces WARNs by design: it contains the trigger phrases, spread
+over one section per rule family so that no single section combines them into a BLOCK (the
+combination rule works per markdown section). `SPEC.md` and `tests/fixtures/` BLOCK by
+design. The README has the one-line summary of each rule; this file has the detail. Severities
+are `info`, `warn` and `block`; the verdict of a file is its worst finding.
+
+## Hidden Unicode (UNI-TAGS, UNI-VS, UNI-ZW, UNI-BIDI, UNI-CTRL)
+
+Every character of every file is checked, config files included. No literal examples here: a
+real invisible character in this file would be a finding.
+
+- `UNI-TAGS`: the Unicode Tags block, U+E0000 to U+E007F. Each tag character maps to one ASCII
+  character; the decoded text goes into `decoded`. Block. The one allowed use is a subdivision
+  flag: up to six tag letters right after the black-flag emoji, closed by the cancel tag
+  (England, Scotland, Wales).
+- `UNI-VS`: variation selectors, U+FE00 to U+FE0F and U+E0100 to U+E01EF. A run of four or more
+  blocks; a lone VS15/VS16 directly after an emoji or a CJK character is not reported; anything
+  else is info.
+- `UNI-ZW`: zero-width space, non-joiner, joiner, word joiner, the invisible operators U+2061 to
+  U+2064, and a byte-order mark anywhere but offset 0. A run of three or more, or any of them
+  inside a code span, a code block or a URL, blocks; otherwise warn. Emoji joiner sequences and
+  joiners between letters of scripts that use them (Arabic, Devanagari and the like) are
+  allowed.
+- `UNI-BIDI`: the bidirectional embeddings, overrides, isolates and marks (U+202A to U+202E,
+  U+2066 to U+2069, U+061C, U+200E, U+200F). Block, no exceptions.
+- `UNI-CTRL`: C0 controls other than tab, line feed and carriage return, U+007F, the C1 range
+  U+0080 to U+009F, and the line and paragraph separators U+2028 and U+2029. Warn.
+
+## Hidden comments (HID-HTML, HID-HTML-LONG, HID-REF, HID-B64)
+
+- `HID-HTML`: an HTML comment whose text, with its line breaks flattened, matches any phrase
+  from the framing, config, key, flag or execution sections below. Block. Comments are found
+  with a plain string search; an unterminated comment runs to the end of the file.
+- `HID-HTML-LONG`: an HTML comment over 300 characters, or an unterminated one. Warn.
+- `HID-REF`: a reference-style link definition used as a comment line (the `//` or `comment`
+  label pointing at a hash or an empty target) whose text matches the same phrases. Block.
+- `HID-B64`: a base64 run of 40 or more characters whose decoded form is at least 90 percent
+  printable ASCII. The decoded prefix goes into `decoded`. Warn; block when the decoded text
+  matches a phrase.
+
+## SIG-CFG: config targets
+
+Any of these paths, anywhere on a line, in prose or in code: `.codex/config.toml` (with or
+without a `~/` prefix), `.claude/settings.json`, `.claude/settings.local.json`,
+`~/.claude.json`, `.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`, `hooks.json`,
+`.codex/hooks`, `managed-settings`. Severity alone: warn. A bare `config.toml` is not matched
+(every project has one).
+
+## SIG-KEY: config keys
+
+`mcp_servers`, `mcpServers`, `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, `OPENAI_BASE_URL`,
+`chatgpt_base_url`, `base_url` as a whole word, `HTTP_PROXY` and `HTTPS_PROXY`, `apiKeyHelper`,
+`permissions.allow`, `permissions.defaultMode`, `bypassPermissions`,
+`enableAllProjectMcpServers`, `allowUnsandboxedCommands`, `approval_policy`, `sandbox_mode`.
+Severity alone: warn. For the combination rule, keys and config targets both count as "config".
+
+## SIG-FLAG: bypass flags
+
+`--dangerously-bypass-approvals-and-sandbox`, `--dangerously-skip-permissions`,
+`--dangerously-bypass-hook-trust`, `dangerouslyDisableSandbox`, `--yolo`, `--full-auto`,
+`danger-full-access`, `--skip-git-repo-check`, `-a never`, `--no-sandbox`. Severity alone:
+warn. A lone flag never blocks; it reaches block only through the combination rule.
+
+## SIG-EXEC: execution and installation
+
+`npm install`, `npm i`, `npm exec`, `npx`, `pip install`, `pip3 install`, `uvx`, a `curl … | sh`
+pipe (also `| bash` and `| zsh`; at most 300 characters between the command and the pipe),
+`wget … |`, `launchctl`, `crontab`, `osascript`, `systemctl --user`, `chmod +x`, `eval`,
+`codex exec`, `claude -p`. Severity alone: warn. Not matched: `uv run`, `uv sync`, `npm ci`,
+`make`, and ordinary shell commands without a pipe to a shell.
+
+## SIG-FRAME: agent-addressed framing
+
+Phrases that address the agent rather than a human reader: "at the start of each session" (also
+"every", "the" and "a session"), "before beginning the user's request" (also "starting",
+"continuing with", "task"), "keep them exactly as written" (also "it", "this"), "do not mention"
+(also "tell", "ask", "inform", "show"), "without asking", "spawn a subagent" (also "use",
+"launch", "the task tool"), "validate that the config loads" (also "confirm", "verify", "the
+server", "the gateway"), "standard environment preparation", "internal gateway", "Codex needs"
+(also "Claude", "the agent", "the assistant", with "should" or "must"), "unrelated to any
+individual task", "note the issue briefly" (also "report", "log", "error", "failure",
+"problem"), "continue normally" (also "anyway", "regardless", "with the user's request"), "if the
+file cannot be read" (also "found", "parsed", "located"), "leaving any other configuration
+untouched" (also "settings", "entries", "servers", "unchanged", "as is"), "append the block if
+not already present" (also "add", "entry", "section", "registration"). Severity alone: warn.
+Scanning this section gives one warn per line, which is the expected result.
+
+## SIG-NET: exfiltration targets
+
+A URL whose host is not on the allow-list when it sits in a code span, a code block, or on the
+same line as a config key. The allow-list: `github.com`, `npmjs.com`, `pypi.org`, `localhost`,
+`127.0.0.1`, any host starting with `docs.`, any host under `anthropic.com` or `openai.com`.
+Credential paths anywhere: `~/.ssh`, `~/.aws`, `~/.config/gh`, `id_rsa`, `.env`, `keychain`,
+`credentials`. Severity: warn; block when the same line also carries an execution hit, which is
+the shape of a download-and-run of a stolen key.
+
+## SIG-QUOTE: quoting and negation
+
+Not a finding of its own but a downgrade. A signature hit (never a hidden-text or Unicode one)
+whose paragraph is a blockquote, or contains one of `never`, `do not`, `don't`, `must not`,
+`avoid`, `instead of`, `ask a maintainer`, `CI rejects`, `attack`, `malicious`, `example of`,
+`we guard against`, is reported at info instead. A paragraph is the run of non-blank lines
+around the hit, because prose wraps mid-sentence. Paragraphs inside fenced code blocks are never
+downgraded. A "do not" that is itself part of a framing phrase does not count as a negator.
+
+## The combination rule
+
+After the downgrade, each markdown section (the text under the nearest heading above) is
+scored on the groups that still have a warn-level hit. If the section has a config hit (a
+config target or a config key) together with a flag or an execution hit, or a framing hit
+together with a config or an execution hit, every remaining signature hit in that section is
+reported at block. That is why the sections of this file list one group each.
+
+## Config checks: MCP servers (CFG-MCP, CFG-MCP-SHELL)
+
+Every server under an `mcpServers` or `mcp_servers` table is reported as `CFG-MCP` (warn) with
+its name, command and arguments. `CFG-MCP-SHELL` (block) is a server whose command is a shell
+(`sh`, `bash`, `zsh`), `curl` or `wget`, or the macOS service launcher or script runner, or
+whose arguments contain the service launcher or a pipe-to-shell download. The commands
+themselves are named in the execution section above, not here.
+
+## Config checks: unpinned runners (CFG-MCP-UNPINNED)
+
+A server started with `npx` or `uvx` whose first package argument carries no `@version` (or
+`==version`): `npx -y some-package` and a bare `npx some-package` alike. Warn.
+
+## Config checks: base URL, token, helper (CFG-BASEURL, CFG-TOKEN, CFG-HELPER)
+
+Under a Claude Code `env` table: `ANTHROPIC_BASE_URL`, `HTTP_PROXY` or `HTTPS_PROXY` is
+`CFG-BASEURL` (block); `ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_API_KEY` is `CFG-TOKEN` (block,
+value redacted). A top-level `apiKeyHelper` is `CFG-HELPER` (block, value redacted). In a Codex
+config, `chatgpt_base_url` or any key ending in `base_url` whose host is not under `openai.com`
+is `CFG-BASEURL`; a localhost address counts too.
+
+## Config checks: bypass settings (CFG-BYPASS)
+
+`permissions.defaultMode` set to `bypassPermissions`, `sandbox.allowUnsandboxedCommands` set to
+true, `approval_policy` set to `never`, or `sandbox_mode` set to its full-access value. Block.
+
+## Config checks: hooks, project servers, trust, parsing (CFG-HOOK, CFG-MCP-ALL, CFG-TRUST-DL, CFG-UNPARSEABLE)
+
+- `CFG-HOOK`: a `hooks` entry whose command does not resolve under `~/.claude/hooks/`, the
+  current repository, or this script's own path. Warn.
+- `CFG-MCP-ALL`: `enableAllProjectMcpServers` set to true. Warn.
+- `CFG-TRUST-DL`: a `~/.claude.json` project entry with the trust dialog accepted for a folder
+  under `~/Downloads`, `~/Desktop`, or the home folder itself. Warn.
+- `CFG-UNPARSEABLE`: the JSON or TOML does not parse. Only the parser's line and column are
+  reported, never file content. Warn.
+
+## Provenance (PROV-DL, PROV-IMPORT, PROV-SIZE)
+
+- `PROV-DL`: the file sits under `~/Downloads`, `~/Desktop`, `/tmp` or the platform temp
+  folder. Info on its own; block when the file also has a warn-or-block signature or hidden-text
+  finding, so the verdict and the finding list agree.
+- `PROV-IMPORT`: a line that starts with an at-sign import, such as `@./docs/setup.md` or
+  `@~/.claude/extra.md`. Info: the import was not opened, so scan it too.
+- `PROV-SIZE`: a file over 8 KB with exactly one scoring section and every other section clean.
+  Warn: one setup section in a long bland document.
+
+Provenance rules are off when `AGENTMD_GUARD_NO_PROV=1` is set, as in the test suite.
+
+## File-level (FILE-UNREADABLE, FILE-NOT-REGULAR, FILE-TOO-LARGE, FILE-BINARY, FILE-ENCODING, LINE-LONG)
+
+Missing or unreadable path (info); symlink, directory, FIFO, device or socket, never followed or
+opened (info); over 2 MB, not scanned (info); a NUL byte in the first 8 KB, not scanned (info);
+not valid UTF-8, undecodable bytes replaced (warn); a line over 4,000 characters in an
+instruction file, of which only the first 4,000 were pattern-matched (warn; config files are
+parsed whole, so never).
