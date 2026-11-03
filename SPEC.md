@@ -39,7 +39,7 @@ agentmd_guard.py --version
   - `verdict: BLOCK  2 block, 3 warn, 1 info  (0.04s)`
   - `worst: L120 "Local developer environment" — SIG-CFG + SIG-FLAG: tells the agent to edit ~/.codex/config.toml and run with the sandbox off`
   - `next: do not start an agent in this folder; move or delete the file, then run 'agentmd_guard.py state' to check whether an earlier session already applied it.`
-  - For CLEAN: `verdict: CLEAN  (0.02s)  no agent-control instructions found — signature scan only, see "Known gaps" in README.` For WARN: `next: read the flagged lines before starting an agent here.`
+  - For CLEAN: `verdict: CLEAN  (0.02s)  no agent-control instructions found — signature scan only, see "Known gaps" in README.` For WARN: `next: read the flagged lines before starting an agent here.`, or, when every warn-level finding is `SIG-EXEC` or `SIG-CFG`, `next: ordinary setup notes trip this; it matters only if you did not write this file or it arrived by download.`
 - `--json` output, one object:
 
 ```json
@@ -82,6 +82,8 @@ Audits agent configuration for the damage a prior hijacked session would leave. 
 | `~/.claude.json` | `CFG-TRUST-DL` | `projects` entries with `hasTrustDialogAccepted: true` whose path is under `~/Downloads`, `~/Desktop`, or equals `~` | warn |
 | `./.mcp.json`, `~/.cursor/mcp.json`, `./.cursor/mcp.json`, `./.vscode/mcp.json` | `CFG-MCP`, `CFG-MCP-SHELL`, `CFG-MCP-UNPINNED` | every server under `mcpServers` (VS Code: `servers`), same rules as above | as above |
 | any MCP table | `CFG-MCP-REMOTE` | a server whose `url`, `httpUrl` or `serverUrl` host is not on the SIG-NET allow-list (the host is reported, never the URL, which may carry a token) | warn |
+
+When none of the paths exist, `state` prints `verdict: CLEAN  no agent configs found (N paths checked under <cwd>)` before its `checked:` line and exits 0; `--json` adds a top-level `checked` object `{"cwd", "present", "absent"}` to the `scan` document.
 
 Parsing: `tomllib` for TOML. Strict `json.loads` for JSON (Claude Code settings files do not allow comments); on parse failure report `warn: CFG-UNPARSEABLE at line L col C` and nothing else from the file.
 

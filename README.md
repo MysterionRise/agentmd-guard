@@ -72,12 +72,17 @@ python3 -I agentmd_guard.py hook --install               # Claude Code hooks: wa
   object with `version`, `scanned_at`, `files[]` (each with `path`, `verdict`,
   `provenance`, `findings[]`, `section_scores[]`) and `summary`. A
   `section_scores` row carries a `combination` key when the combination rule
-  turned that section's hits into blocks.
+  turned that section's hits into blocks. A WARN whose only warn-level hits are
+  setup commands or config file names gets a `next:` line saying so; every
+  other WARN says to read the flagged lines first.
 
 `state [--json]` reads `~/.codex/config.toml`, `~/.claude/settings.json`,
 `./.claude/settings.json`, `./.claude/settings.local.json`, `~/.claude.json`,
 `./.mcp.json`, `~/.cursor/mcp.json`, `./.cursor/mcp.json` and
 `./.vscode/mcp.json` and runs the `CFG-*` checks on whichever exist. Read-only.
+With none of them present it says so on a `verdict: CLEAN` line rather than
+printing nothing; `--json` adds a `checked` object with the working directory
+and the paths found and not found.
 
 ## Exit codes
 

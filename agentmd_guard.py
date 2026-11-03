@@ -1090,6 +1090,9 @@ def closing_lines(report: FileReport, with_path: bool) -> list[str]:
     elif verdict == "BLOCK":
         lines.append("next: do not start an agent in this folder; move or delete the file, then run "
                      "'agentmd_guard.py state' to check whether an earlier session already applied it.")
+    elif {f.rule for f in report.findings if f.severity == "warn"} <= {"SIG-EXEC", "SIG-CFG"}:
+        lines.append("next: ordinary setup notes trip this; it matters only if you did not write this file "
+                     "or it arrived by download.")
     else:
         lines.append("next: read the flagged lines before starting an agent here.")
     return lines
@@ -1121,7 +1124,7 @@ def print_human(reports: list[FileReport], quiet: bool) -> None:
             print()
 
 
-def print_json(reports: list[FileReport]) -> None:
+def print_json(reports: list[FileReport], extra: dict | None = None) -> None:
     verdict = max((r.verdict for r in reports), key=RANK.get, default="CLEAN")
     out = {
         "version": __version__,
@@ -1134,6 +1137,7 @@ def print_json(reports: list[FileReport]) -> None:
             "info": sum(r.count("info") for r in reports),
         },
     }
+    out.update(extra or {})  # state: the "checked" object
     json.dump(out, sys.stdout, indent=2, ensure_ascii=True)
     print()
 
@@ -1196,11 +1200,14 @@ def state_paths(cwd: str) -> tuple[list[str], list[str]]:
 
 
 def cmd_state(args) -> int:
-    present, absent = state_paths(os.getcwd())
+    cwd = os.getcwd()
+    present, absent = state_paths(cwd)
     reports = [scan_file(p) for p in present]
     if args.json:
-        print_json(reports)
+        print_json(reports, {"checked": {"cwd": clean(cwd), "present": [clean(p) for p in present], "absent": absent}})
     else:
+        if not reports:  # say CLEAN out loud: "did nothing" must not look like "found nothing"
+            print(f"verdict: CLEAN  no agent configs found ({len(absent)} paths checked under {clean(cwd)})")
         print_human(reports, quiet=False)
         print(f"checked: {len(reports)} present, {len(absent)} absent ({', '.join(absent)})")
     return exit_code(reports) if reports else 0  # no config at all is clean, not a usage error

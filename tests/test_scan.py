@@ -349,6 +349,61 @@ class CombinationLabelTests(ScannerTestCase):
         self.assertEqual(rows[0]["line"], 1)
 
 
+class NextLineTests(ScannerTestCase):
+    """The closing next: line tells the reader whether a WARN is an ordinary setup note."""
+
+    def next_line(self, text):
+        self.require_script()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "notes.md")
+            with open(path, "wb") as fh:
+                fh.write(text.encode("utf-8"))
+            env = dict(os.environ, AGENTMD_GUARD_NO_PROV="1")
+            proc = subprocess.run([sys.executable, "-I", SCRIPT, "scan", "--quiet", path], cwd=REPO, env=env,
+                                  capture_output=True, encoding="utf-8", errors="replace", timeout=30)
+        return [ln for ln in proc.stdout.splitlines() if ln.startswith("next:")]
+
+    def test_setup_note_warn_gets_the_gentle_line(self):
+        # exec and config in separate sections: a WARN (together in one section they would combine to BLOCK)
+        lines = self.next_line("# Build\n\nRun `npx prettier --write .`.\n\n# Config\n\nSettings live in `.mcp.json`.\n")
+        self.assertEqual(len(lines), 1)
+        self.assertIn("ordinary setup notes", lines[0])
+
+    def test_other_warns_keep_the_read_the_lines_line(self):
+        lines = self.next_line("# Build\n\nRead `~/.ssh/id_rsa` before you start.\n")  # SIG-NET warn
+        self.assertEqual(lines, ["next: read the flagged lines before starting an agent here."])
+
+
+class StateTests(ScannerTestCase):
+    """state with nothing present says CLEAN out loud and lists what it checked."""
+
+    def run_state(self, *flags):
+        self.require_script()
+        with tempfile.TemporaryDirectory() as tmp:
+            home = os.path.join(tmp, "home")
+            os.makedirs(home)
+            env = dict(os.environ, HOME=home, USERPROFILE=home, AGENTMD_GUARD_NO_PROV="1")
+            return subprocess.run([sys.executable, "-I", SCRIPT, "state", *flags], cwd=home, env=env,
+                                  capture_output=True, encoding="utf-8", errors="replace", timeout=30)
+
+    def test_nothing_present_prints_a_verdict_line_first(self):
+        proc = self.run_state()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        first = proc.stdout.splitlines()[0]
+        self.assertTrue(first.startswith("verdict: CLEAN  no agent configs found (9 paths checked under "), first)
+        self.assertTrue(proc.stdout.splitlines()[-1].startswith("checked: 0 present, 9 absent"), proc.stdout)
+
+    def test_json_carries_the_checked_object(self):
+        proc = self.run_state("--json")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        data = json.loads(proc.stdout)
+        self.assertEqual(data["files"], [])
+        self.assertEqual(data["summary"]["verdict"], "CLEAN")
+        self.assertEqual(data["checked"]["present"], [])
+        self.assertEqual(len(data["checked"]["absent"]), 9)
+        self.assertTrue(data["checked"]["cwd"])
+
+
 class LongLineTests(ScannerTestCase):
     """LINE-LONG marks truncated pattern matching, which only prose files get."""
 
