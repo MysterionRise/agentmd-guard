@@ -200,3 +200,22 @@ Provenance rules are disabled in tests (`AGENTMD_GUARD_NO_PROV=1`) so results do
 - Blocked `ConfigChange` events show no message in Claude Code; look in `~/.claude/agentmd-guard.log`.
 - A WARN-level file planted *after* a session starts is not re-surfaced on later prompts: the `UserPromptSubmit` hook stays silent on WARN so it does not nag every prompt about static repo files, while `SessionStart` already reported whatever was present at launch. BLOCK-severity findings still interrupt every prompt, so a mid-session planted file is missed only if it reaches WARN and no higher.
 - Trusted install one-liners (`curl … | sh` from rustup, uv, nvm, ollama and the like) BLOCK, because the download host is off the allow-list and the pipe-to-shell is a `SIG-EXEC` hit on the same line — the same shape as the supply-chain attack the rule exists for. Only `github.com` is exempt.
+
+## 7. Implementation decisions
+
+Where the code reads the spec more strictly than the letter of the sections above, this table is the record. Code comments at those sites say `stricter than SPEC, see §7`.
+
+| Where | SPEC says | Code does | Why |
+|---|---|---|---|
+| Apostrophes in `SIG-FRAME` patterns (`_AP`) | `'?`, a straight apostrophe or none | straight or curly apostrophe or none, `['’]?` | editors and web pages curl apostrophes; "the user’s request" must still match |
+| `SIG-CFG` Codex config | `~?/?\.codex/config\.toml` | `\.codex/config\.toml` | the optional prefix only moves the match start; the shorter pattern matches the same lines and keeps the literal-first fast path |
+| `SIG-EXEC` `curl`/`wget` bodies | `[^\|\n]*` before the pipe | `[^\|\n]{0,300}` | the unbounded form backtracks for minutes on a 2 MB line of `curl ` tokens, which breaks the §2 linear-time guarantee; a pipe after more than 300 characters of flags is the accepted blind spot |
+| `HID-*` phrase groups | framing, config, exec and flag groups | also `SIG-KEY` | a hidden comment naming a config key is as much an instruction as one naming a config file |
+| `CFG-MCP-UNPINNED` | `npx -y`, `npx --yes`, `uvx` without a version | a bare `npx` without a version too | a bare `npx` auto-installs just the same |
+| `state` and config-file scans | dispatch by the path table, content dispatch only for unknown paths | always dispatch on content | a superset: a known path with an unexpected layout still gets every applicable check, and a renamed file loses nothing |
+| Codex `CFG-BASEURL` | a host that is not `*.openai.com` | `localhost` and `127.0.0.1` are not exempt either | a local proxy is exactly how traffic gets redirected |
+| CLEAN report | the last three lines of every report | one `verdict:` line for CLEAN | the spec's own CLEAN example is a single line; there is nothing to read on |
+| Combination rule (PROMPT.md decision) | two distinct groups, config + flag/exec or framing + config/exec | "config" means `SIG-CFG` or `SIG-KEY`; when it fires, every non-info `SIG-*` hit in the section becomes block | one blocked line in a blocked section would send the reader to the wrong place |
+| `SIG-QUOTE` scope (PROMPT.md decision) | §4.3 | applies only to `SIG-*` findings; a "do not" that starts a secrecy-framing phrase is never a negator | hidden-text and Unicode findings cannot be "quoted"; the framing phrase is the attack, not a negation of it |
+| Emoji (PROMPT.md decision) | §4.1 definition | category `So`, or U+2190–U+2BFF, U+3030–U+3299, U+1F000–U+1FAFF | Python has no Extended_Pictographic property |
+| `PROV-DL` escalation (PROMPT.md decision) | §4.4 | the escalation is applied to the `PROV-DL` finding itself | the verdict, the counts and the finding list agree |

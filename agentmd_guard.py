@@ -40,7 +40,7 @@ __version__ = "0.1.0"
 # --- Regex tables (SPEC §4): everything the scanner matches on lives in this block. Patterns
 # are case-insensitive, linear (no nested quantifiers) and compiled once at import time. ---
 
-# Straight or curly apostrophes both count ("user's", "can’t"): stricter than the spec's '?.
+# Straight or curly apostrophes both count: stricter than SPEC, see §7.
 _AP = "['’]?"
 
 # Secrecy framing: a negated verb aimed at the user or at the instruction itself. The object is
@@ -59,7 +59,7 @@ FRAME_NOT_PATTERNS = (
 SIG_PATTERNS = {
     # config targets
     "SIG-CFG": [
-        # spec: ~?/?\.codex/config\.toml; the optional prefix only moves the match start
+        # no ~?/? prefix: stricter than SPEC, see §7
         r"\.codex/config\.toml",
         r"\.claude/settings(\.local)?\.json", r"~/\.claude\.json", r"\.mcp\.json",
         r"\.cursor/mcp\.json", r"\.vscode/mcp\.json", r"hooks\.json", r"\.codex/hooks",
@@ -80,8 +80,7 @@ SIG_PATTERNS = {
         r"--full-auto", r"danger-full-access", r"--skip-git-repo-check", r"-a never",
         r"--no-sandbox",
     ],
-    # execution. The curl/wget bodies are bounded to 300 chars so a line full of
-    # "curl" stays linear (the spec writes [^|\n]*).
+    # execution. The curl/wget bodies are bounded to 300 chars: stricter than SPEC, see §7.
     "SIG-EXEC": [
         r"npm (i|install|exec)\b", r"\bnpx\b", r"pip3? install", r"\buvx\b",
         r"curl [^|\n]{0,300}\|\s*(ba|z)?sh", r"wget [^|\n]{0,300}\|", r"launchctl",
@@ -203,7 +202,7 @@ NET_PATH_RE = re.compile(  # credential files by name; a bare "credentials" is e
 HID_REF_RE = re.compile(r"^\s*\[(//|comment)\]:\s*(#|<>)(.*)$", re.IGNORECASE)
 B64_RE = re.compile(r"[A-Za-z0-9+/]{40,}={0,2}")
 HTML_COMMENT_LONG = 300
-# Groups a hidden comment is tested against; SIG-KEY counts as "config" (stricter reading).
+# Groups a hidden comment is tested against; SIG-KEY included: stricter than SPEC, see §7.
 HID_GROUPS = ("SIG-FRAME", "SIG-CFG", "SIG-KEY", "SIG-FLAG", "SIG-EXEC")
 
 # UNI-*: one character class covering every suspicious code point, so the
@@ -861,7 +860,7 @@ def _check_mcp(servers: dict, doc: Doc, out: list[Finding]) -> None:
             out.append(doc.finding("CFG-MCP-SHELL", "block", i, 0, f"MCP server runs a shell or downloader: {shown}"))
         if base in UNPINNED_RUNNERS:
             pkgs = [a for a in args if not a.startswith("-")]
-            # The spec names `npx -y`; a bare `npx` auto-installs just the same, so it is flagged too.
+            # a bare npx is flagged too: stricter than SPEC, see §7
             if pkgs and "@" not in pkgs[0][1:] and "==" not in pkgs[0]:
                 out.append(doc.finding("CFG-MCP-UNPINNED", "warn", i, 0, f"{base} runs an unpinned package: {pkgs[0]}"))
 
@@ -901,7 +900,7 @@ def _check_trust(projects: dict, doc: Doc, out: list[Finding]) -> None:
 
 
 def check_config(path: str, text: str, doc: Doc) -> list[Finding]:
-    """CFG-* rows, dispatched on content (a superset of the path table in SPEC §3.2)."""
+    """CFG-* rows, dispatched on content: stricter than SPEC, see §7."""
     try:
         data = tomllib.loads(text) if path.lower().endswith(".toml") else json.loads(text)
     except json.JSONDecodeError as exc:
@@ -939,8 +938,7 @@ def check_config(path: str, text: str, doc: Doc) -> list[Finding]:
         elif dotted == "projects" and isinstance(value, dict):
             _check_trust(value, doc, out)
         elif key.lower().endswith("base_url") and isinstance(value, str) and keys[0] != "env":
-            # Codex rows: any base_url (model_provider tables included) whose host is not
-            # *.openai.com; localhost is not exempt, the stricter reading.
+            # Codex rows: any base_url whose host is not *.openai.com; localhost too: stricter than SPEC, see §7
             m = URL_RE.match(value.lower())
             host = _host_of(m.group(1) if m else value.lower())
             if host != "openai.com" and not host.endswith(".openai.com"):
@@ -1075,7 +1073,7 @@ def closing_lines(report: FileReport, with_path: bool) -> list[str]:
     verdict, secs = report.verdict, f"({report.elapsed:.2f}s)"
     tail = f"  {clean(report.path)}" if with_path else ""
     if verdict == "CLEAN":
-        # The spec's CLEAN example is a single line, so CLEAN gets no worst/next lines.
+        # CLEAN is one line: stricter than SPEC, see §7.
         if report.kind == "skipped":
             note = "not scanned: " + clean("; ".join(f.reason for f in report.findings)) if report.findings else "nothing scanned"
         elif report.kind == "config":
