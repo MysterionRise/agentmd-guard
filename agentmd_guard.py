@@ -1181,8 +1181,9 @@ HOOK_TEMPLATE = {"hooks": {
          "onFailure": "block"}]}],
 }}
 CAVEAT = ("Claude Code reads CLAUDE.md/AGENTS.md before any hook runs; SessionStart warns, "
-          "UserPromptSubmit blocks the first prompt, ConfigChange blocks settings writes. "
-          "None of them un-reads the file. Do not start agents in ~/Downloads.")
+          "UserPromptSubmit blocks the first prompt, ConfigChange keeps a poisoned settings change out "
+          "of the session (the file on disk is already changed). None of them un-reads the file. "
+          "Do not start agents in ~/Downloads.")
 
 
 def state_paths(cwd: str) -> tuple[list[str], list[str]]:

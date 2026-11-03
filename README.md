@@ -14,18 +14,25 @@ reasons, in under a second, offline, without ever executing anything in the
 file. It also audits the agent configs an earlier session may already have
 poisoned, and wires itself into Claude Code hooks.
 
-## Install
+## Quickstart
 
-Python 3.11 or newer, standard library only, nothing to install.
-
-Copy the one file:
+One file, standard library only, nothing to install. Python 3.11 or newer: on 3.9 or
+3.10 the script says so on one line and exits 3.
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/MysterionRise/agentmd-guard/main/agentmd_guard.py
-python3 -I agentmd_guard.py --version
+curl -fsSLO https://github.com/MysterionRise/agentmd-guard/releases/download/v0.2.0/agentmd_guard.py
+curl -fsSLO https://github.com/MysterionRise/agentmd-guard/releases/download/v0.2.0/SHA256SUMS
+grep agentmd_guard.py SHA256SUMS | shasum -a 256 -c     # Linux: sha256sum -c; Windows: certutil -hashfile agentmd_guard.py SHA256
+python3 -I agentmd_guard.py scan .
 ```
 
-Or clone (the clone also carries the hook template, the tests and the uv setup):
+`--version` prints the version, the SHA-256 of the file that is running, its path and
+the Python it runs on, so a bug report can say exactly which copy it was.
+
+## Install
+
+The quickstart above is the install. Or clone (the clone also carries the hook
+template, the tests and the uv setup):
 
 ```sh
 git clone https://github.com/MysterionRise/agentmd-guard.git
@@ -45,7 +52,7 @@ scanned files can never be imported.
 ```sh
 python3 -I agentmd_guard.py scan ~/Downloads             # before starting an agent there
 python3 -I agentmd_guard.py state                        # did an earlier session poison my configs?
-python3 -I agentmd_guard.py hook --install               # Claude Code hooks: warn at start, block the first prompt and settings writes
+python3 -I agentmd_guard.py hook --install               # Claude Code hooks: warn at start, block the first prompt, keep poisoned settings out of the session
 ```
 
 `scan PATH [PATH ...] [--json] [--quiet] [--all-md]`
@@ -106,7 +113,7 @@ What the hooks do:
 |---|---|
 | `SessionStart` | scans `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md`, `.claude/settings*.json` and `.mcp.json` in the working directory and every ancestor up to `$HOME`, plus the `state` checks; on WARN or BLOCK adds a system message and context for the model; always exits 0 |
 | `UserPromptSubmit` | same scan on every prompt (no cache); BLOCK exits 2 and shows the findings, which stops the prompt; WARN prints nothing, since SessionStart already warned once |
-| `ConfigChange` | runs the config checks on the changed user, project or local settings file; a block-level finding exits 2 and the write is refused |
+| `ConfigChange` | runs the config checks on the changed user, project or local settings file; a block-level finding exits 2, which keeps the change out of the running session. The file on disk is already modified by then: restore it from `settings.json.bak-*` or re-edit it |
 
 Two things to know:
 
@@ -116,14 +123,39 @@ Two things to know:
   `agentmd-guard crashed (...)` with the uninstall command and exits 2, and a
   scan over the 3 s budget exits 2 on `UserPromptSubmit`.
 - **ConfigChange blocks are silent.** Claude Code shows no message when a
-  `ConfigChange` hook blocks a settings write. The hook appends one line per
-  block to `~/.claude/agentmd-guard.log` naming the file and the rules; look
-  there when a settings edit seems to vanish.
+  `ConfigChange` hook blocks; the new settings are simply not applied to the
+  running session, while the file on disk keeps the change. The hook appends one
+  line per block to `~/.claude/agentmd-guard.log` naming the file and the rules;
+  look there when a settings edit seems to have no effect.
 
 Caveat printed by the installer: Claude Code reads CLAUDE.md/AGENTS.md before
 any hook runs; SessionStart warns, UserPromptSubmit blocks the first prompt,
-ConfigChange blocks settings writes. None of them un-reads the file. Do not
-start agents in `~/Downloads`.
+ConfigChange keeps a poisoned settings change out of the session (the file on
+disk is already changed). None of them un-reads the file. Do not start agents in
+`~/Downloads`.
+
+**If every prompt is blocked.** The hook entries record an absolute interpreter
+path. When that interpreter disappears (a Homebrew upgrade, a deleted `.venv`),
+`onFailure: "block"` refuses every prompt and the crash message never appears,
+because nothing starts. Run `hook --uninstall` with any Python 3.11 or newer:
+
+```sh
+python3 -I /path/to/agentmd_guard.py hook --uninstall
+```
+
+or restore `~/.claude/settings.json` from the newest `settings.json.bak-*` next
+to it. Then install again with an interpreter that will stay put.
+
+## Reading a WARN
+
+About half of the agent files in ordinary repositories WARN, almost always
+because a setup note says to run a package runner or an installer, or names an
+agent config file. That is what those files are for. A WARN matters when you
+did not write the file, when it arrived by download, or when the flagged line
+asks the agent to change its own configuration. BLOCK is different: it means two
+of the signals that make up a real attack sit in the same section, or hidden
+text was found. Read the flagged lines; `docs/rules.md` says what each rule
+looks for.
 
 ## Watch ~/Downloads
 
