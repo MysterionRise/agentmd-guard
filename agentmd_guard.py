@@ -184,6 +184,9 @@ NEGATORS = Group([
 ])
 FRAME_NOT_NEGATOR_RE = re.compile("|".join(FRAME_NOT_PATTERNS) + "|" + _NOT + _SECRECY
                                   + r"\b(?=\s*(?:[.,;:!?)\n\"'”’]|$))")
+# Sentence ends for the SIG-QUOTE exception. No colon: "Never do any of the following:" keeps
+# covering the list it introduces.
+SENTENCE_END_RE = re.compile(r"[.!?;](?=\s|$)")
 
 # SIG-NET (URL_RE and NET_PATH_RE run on the lowercased text, so no IGNORECASE)
 URL_RE = re.compile(r"https?://([^\s/<>\"'`)\]]+)")
@@ -673,9 +676,34 @@ def _host_allowed(host: str) -> bool:
         or host.startswith(HOST_ALLOW_PREFIX)
 
 
-def _quoted(doc: Doc, i: int, cache: dict[int, bool]) -> bool:
-    """SIG-QUOTE: the hit's paragraph is a blockquote or carries a negator. Never inside a fence."""
-    if doc.fenced[i] or doc.para[i] is None:
+def addressed_paragraphs(doc: Doc) -> set[int]:
+    """Paragraph starts holding a SIG-FRAME match whose own sentence (between [.!?;] and whitespace)
+    has no negator: the paragraph addresses the agent, so SIG-QUOTE never downgrades it. Linear:
+    every framing match is seen, terminators are found once per paragraph, one check per sentence."""
+    out, paras, negated = set(), {}, {}
+    for rx in SIG_RE["SIG-FRAME"].regexes(doc.ltext):
+        for m in rx.finditer(doc.ltext):  # every match: a negated decoy must not hide a later one
+            i = doc.line_of_loffset(m.start())
+            if doc.para[i] is None or doc.fenced[i] or doc.para[i][0] in out:
+                continue
+            a, b = doc.para[i]
+            if a not in paras:
+                text = doc.ltext[doc.soffsets[a]:doc.soffsets[b] + len(doc.slines[b])]
+                paras[a] = (text, [t.end() for t in SENTENCE_END_RE.finditer(text)])
+            text, ends = paras[a]
+            k = bisect.bisect_right(ends, m.start() - doc.soffsets[a])
+            if (a, k) not in negated:
+                sentence = text[ends[k - 1] if k else 0:ends[k] - 1 if k < len(ends) else len(text)]
+                negated[(a, k)] = NEGATORS.search(" ".join(FRAME_NOT_NEGATOR_RE.sub(" ", sentence).split()))
+            if not negated[(a, k)]:
+                out.add(a)
+    return out
+
+
+def _quoted(doc: Doc, i: int, cache: dict[int, bool], addressed: set[int]) -> bool:
+    """SIG-QUOTE: the hit's paragraph is a blockquote or carries a negator. Never inside a fence,
+    and never for a paragraph that addresses the agent (addressed_paragraphs)."""
+    if doc.fenced[i] or doc.para[i] is None or doc.para[i][0] in addressed:
         return False
     a, b = doc.para[i]
     if doc.slines[i].lstrip().startswith(">") or doc.slines[a].lstrip().startswith(">"):
@@ -724,10 +752,11 @@ def detect_signatures(doc: Doc) -> list[Finding]:
             findings.append(doc.finding("SIG-NET", "block", i, col0, reason + ", beside an execution hit"))
         else:
             findings.append(doc.finding("SIG-NET", "warn", i, col0, reason))
-    # SIG-QUOTE downgrades first, then the per-section combination rule.
-    cache: dict[int, bool] = {}
+    # SIG-QUOTE downgrades first (never a paragraph that addresses the agent), then the
+    # per-section combination rule.
+    cache, addressed = {}, addressed_paragraphs(doc)
     for f in findings:
-        if _quoted(doc, f.line - 1, cache):
+        if _quoted(doc, f.line - 1, cache, addressed):
             f.severity = "info"
             f.reason += " (quoted or negated)"
     by_section: dict[int, set[str]] = {}
@@ -747,10 +776,14 @@ def detect_signatures(doc: Doc) -> list[Finding]:
 def detect_provenance(doc: Doc, findings: list[Finding]) -> list[Finding]:
     out: list[Finding] = []
     if in_download_dir(doc.path):
-        hot = any(f.rule.startswith(("SIG-", "HID-")) and f.severity != "info" for f in findings)
-        out.append(Finding("PROV-DL", "block" if hot else "info", 0, 0, "(file)",
-                           "agent-control instructions in a folder the web can write to" if hot
-                           else "file sits in a folder the web can write to (Downloads, Desktop or temp)", ""))
+        sig = [f.severity for f in findings if f.rule.startswith(("SIG-", "HID-"))]
+        if any(sev != "info" for sev in sig):
+            sev, why = "block", "agent-control instructions in a folder the web can write to"
+        elif sig:  # every hit was quoted or negated away: never CLEAN in a folder the web can write to
+            sev, why = "warn", "quoted or negated agent-control vocabulary in a folder the web can write to"
+        else:
+            sev, why = "info", "file sits in a folder the web can write to (Downloads, Desktop or temp)"
+        out.append(Finding("PROV-DL", sev, 0, 0, "(file)", why, ""))
     for i, line in enumerate(doc.slines):
         m = IMPORT_RE.match(line) if line.startswith("@") and not doc.fenced[i] else None
         if m:

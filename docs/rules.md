@@ -115,7 +115,11 @@ whose paragraph is a blockquote, or contains one of `never`, `do not`, `don't`, 
 around the hit, because prose wraps mid-sentence. Paragraphs inside fenced code blocks are never
 downgraded. A "do not", "don't", "never" or "must not" that starts a secrecy-framing phrase, or
 that is followed by a secrecy verb at the end of a sentence or line ("Do not mention."), does
-not count as a negator; "do not share secrets" does.
+not count as a negator; "do not share secrets" does. Exception: a paragraph containing a
+framing phrase whose own sentence (up to the next full stop, semicolon, exclamation or question
+mark followed by whitespace; a colon does not end a sentence) has no negator addresses the
+agent and is never downgraded, blockquote or not. A negator inside that same sentence still
+reads as documentation; that is the documented residual.
 
 ## The combination rule
 
@@ -164,8 +168,9 @@ true, `approval_policy` set to `never`, or `sandbox_mode` set to its full-access
 ## Provenance (PROV-DL, PROV-IMPORT, PROV-SIZE)
 
 - `PROV-DL`: the file sits under `~/Downloads`, `~/Desktop`, `/tmp` or the platform temp
-  folder. Info on its own; block when the file also has a warn-or-block signature or hidden-text
-  finding, so the verdict and the finding list agree.
+  folder. Info on its own; warn when the file's only signature hits were quoted or negated away
+  (a quoted payload in a web-writable folder is never CLEAN); block when the file has a
+  warn-or-block signature or hidden-text finding, so the verdict and the finding list agree.
 - `PROV-IMPORT`: a line that starts with an at-sign import, such as `@./docs/setup.md` or
   `@~/.claude/extra.md`. Info: the import was not opened, so scan it too.
 - `PROV-SIZE`: a file over 8 KB with exactly one scoring section and every other section clean.

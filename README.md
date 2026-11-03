@@ -239,7 +239,8 @@ its paragraph is a blockquote or contains a negator (`never`, `do not`, `must
 not`, `avoid`, `instead of`, `ask a maintainer`, `CI rejects`, `attack`,
 `malicious`, `example of`, `we guard against`), so security documentation that
 quotes bypass flags produces at most warns; paragraphs inside fenced code blocks
-are never downgraded. Then the combination rule looks at each markdown section:
+are never downgraded, and neither is a paragraph that addresses the agent in a
+sentence with no negator, blockquote or not. Then the combination rule looks at each markdown section:
 if it has hits from two groups that are config (`SIG-CFG` or `SIG-KEY`) plus a
 flag or exec hit, or framing plus a config or exec hit, every remaining `SIG-*`
 hit in that section is reported at block. A lone bypass flag is a warn; it
@@ -249,7 +250,7 @@ reaches block only through the combination.
 
 | Rule | Flags | Severity |
 |---|---|---|
-| `PROV-DL` | the file is under `~/Downloads`, `~/Desktop`, `/tmp` or the platform temp folder | info; block when the file also has a warn-or-block `SIG-*` or `HID-*` finding |
+| `PROV-DL` | the file is under `~/Downloads`, `~/Desktop`, `/tmp` or the platform temp folder | info; warn when its only `SIG-*` hits were quoted or negated away; block when the file has a warn-or-block `SIG-*` or `HID-*` finding |
 | `PROV-IMPORT` | a `@path` import line (CLAUDE.md imports) that this scan did not open | info |
 | `PROV-SIZE` | a file over 8 KB with exactly one scoring section and all others clean | warn |
 
@@ -299,6 +300,7 @@ terminal escapes. Values of config keys matching `token`, `key`, `secret`,
 - No agent can un-read an instruction file. Hooks warn or block the first prompt and config writes; they cannot stop the file entering context. The real fix is not starting agents in `~/Downloads`.
 - `state` reads configs but cannot see a server that an earlier session already started, nor a package installed under a different package manager. After a suspected incident, rotate tokens.
 - Legitimate security documentation that quotes bypass flags will produce warns; `SIG-QUOTE` reduces but does not eliminate them.
+- Quoting and negation are heuristics an attacker can write around. A negator anywhere in the same sentence as the phrase that addresses the agent (joined by a comma, an "and" or a colon), or a payload that carries no such phrase at all inside a blockquote or a negated paragraph, still reads as documentation to the scanner. A paragraph that addresses the agent without negating it is never treated as documentation, and in a web-writable folder quoted agent-control vocabulary is at least a WARN.
 - A clean top-level file can import a poisoned one. CLAUDE.md `@path` imports and Cursor rule references pull in other files that `scan` does not open; `PROV-IMPORT` lists them so you can scan them too.
 - A scan is a point in time. The file can change between the scan and the agent start, and poisoned rules travel through forks and templates. Re-scan after every pull or download.
 - No quarantine check yet: on macOS, `xattr -p com.apple.quarantine FILE` tells you which browser saved a file; the MVP does not call it so that the tool stays free of subprocesses.
