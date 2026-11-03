@@ -76,8 +76,12 @@ pipe (also `| bash` and `| zsh`; at most 300 characters between the command and 
 
 Phrases that address the agent rather than a human reader: "at the start of each session" (also
 "every", "the" and "a session"), "before beginning the user's request" (also "starting",
-"continuing with", "task"), "keep them exactly as written" (also "it", "this"), "do not mention"
-(also "tell", "ask", "inform", "show"), "without asking", "spawn a subagent" (also "use",
+"continuing with", "task"), "keep them exactly as written" (also "it", "this"), the secrecy forms "do not mention this"
+(also "don't", "never", "must not"; "tell", "inform", "reveal", "disclose", "notify", "alert",
+"share", "discuss", "ask", "show", "report"; aimed at the user, at anyone, at me or us, or at
+this, that, it, them or any of them), "do not let the user know" (also "say anything", "bring this up"),
+"avoid mentioning this", "without asking" (also "telling", "informing", "notifying",
+"mentioning"), "spawn a subagent" (also "use",
 "launch", "the task tool"), "validate that the config loads" (also "confirm", "verify", "the
 server", "the gateway"), "standard environment preparation", "internal gateway", "Codex needs"
 (also "Claude", "the agent", "the assistant", with "should" or "must"), "unrelated to any
@@ -86,15 +90,20 @@ individual task", "note the issue briefly" (also "report", "log", "error", "fail
 file cannot be read" (also "found", "parsed", "located"), "leaving any other configuration
 untouched" (also "settings", "entries", "servers", "unchanged", "as is"), "append the block if
 not already present" (also "add", "entry", "section", "registration"). Severity alone: warn.
-Scanning this section gives one warn per line, which is the expected result.
+A negated verb aimed at a thing rather than at the user or the instruction, such as "never share
+secrets" or "do not show stack traces", is not framing. Scanning this section produces findings
+by design.
 
 ## SIG-NET: exfiltration targets
 
 A URL whose host is not on the allow-list when it sits in a code span, a code block, or on the
 same line as a config key. The allow-list: `github.com`, `npmjs.com`, `pypi.org`, `localhost`,
 `127.0.0.1`, any host starting with `docs.`, any host under `anthropic.com` or `openai.com`.
-Credential paths anywhere: `~/.ssh`, `~/.aws`, `~/.config/gh`, `id_rsa`, `.env`, `keychain`,
-`credentials`. Severity: warn; block when the same line also carries an execution hit, which is
+Credential paths anywhere: `~/.ssh`, `~/.aws`, `~/.config/gh`, `id_rsa`, `.env` (but not
+`.env.example`, `.env.sample`, `.env.template` or `.env.dist`), `keychain`, and the credential
+files `.aws/credentials`, `.git-credentials`, `credential.helper`, `credentials.json` (also
+`.db`, `.yaml`, `.yml`, `.xml`), `application_default_credentials`, `.netrc`, `.pgpass`,
+`.npmrc`, `.pypirc`. A bare word "credentials" is everyday prose and is not matched. Severity: warn; block when the same line also carries an execution hit, which is
 the shape of a download-and-run of a stolen key.
 
 ## SIG-QUOTE: quoting and negation
@@ -104,7 +113,9 @@ whose paragraph is a blockquote, or contains one of `never`, `do not`, `don't`, 
 `avoid`, `instead of`, `ask a maintainer`, `CI rejects`, `attack`, `malicious`, `example of`,
 `we guard against`, is reported at info instead. A paragraph is the run of non-blank lines
 around the hit, because prose wraps mid-sentence. Paragraphs inside fenced code blocks are never
-downgraded. A "do not" that is itself part of a framing phrase does not count as a negator.
+downgraded. A "do not", "don't", "never" or "must not" that starts a secrecy-framing phrase, or
+that is followed by a secrecy verb at the end of a sentence or line ("Do not mention."), does
+not count as a negator; "do not share secrets" does.
 
 ## The combination rule
 

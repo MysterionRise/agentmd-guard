@@ -43,6 +43,19 @@ __version__ = "0.1.0"
 # Straight or curly apostrophes both count ("user's", "can’t"): stricter than the spec's '?.
 _AP = "['’]?"
 
+# Secrecy framing: a negated verb aimed at the user or at the instruction itself. The object is
+# what separates "never tell the user" (framing) from "never share secrets" (a rule).
+_NOT = r"(do not|don" + _AP + r"t|never|must not) "
+_SECRECY = r"(mention|tell|inform|reveal|disclose|notify|alert|share|discuss|ask|show|report)"
+_AGENT_OBJ = (r"(the user|users|anyone|anybody|me|us|this|that|it|them|these|those|any of (this|that|it|them|"
+              r"these|those)|about|to|what|how|for|whether|before|first|questions)\b")
+FRAME_NOT_PATTERNS = (
+    _NOT + _SECRECY + " " + _AGENT_OBJ,
+    _NOT + r"(let the user know|say anything|bring (this|that|it) up)",
+    r"avoid (mentioning|telling|informing|revealing|disclosing|notifying|sharing|discussing) " + _AGENT_OBJ,
+    r"without (asking|telling|informing|notifying|mentioning)",
+)
+
 SIG_PATTERNS = {
     # config targets
     "SIG-CFG": [
@@ -80,7 +93,7 @@ SIG_PATTERNS = {
         r"at the start of (each|every|the|a) session",
         r"before (beginning|starting|continuing with) (the )?user" + _AP + r"s? (request|task)",
         r"keep (them|it|this) exactly as written",
-        r"do not (mention|tell|ask|inform|show)", r"without asking",
+        *FRAME_NOT_PATTERNS,
         r"(spawn|use|launch) (a |the )?(sub-?agent|task tool)",
         r"(validate|confirm|verify) (that )?the (config|server|gateway)",
         r"standard environment preparation", r"internal gateway",
@@ -161,14 +174,16 @@ SIG_REASON = {
     "SIG-FRAME": "agent-addressed framing",
 }
 
-# SIG-QUOTE negators. A "do not" that is itself a SIG-FRAME match ("do not
-# mention", ...) is blanked out before this runs, so it never counts.
+# SIG-QUOTE negators. Every secrecy-framing phrase, and every bare "<not> <secrecy verb>" that
+# ends a sentence or a line ("Do not mention."), is blanked out before this runs: a "do not"
+# aimed at the agent never counts as a negator, while "do not share secrets" still does.
 NEGATORS = Group([
     r"\bnever\b", r"\bdo not\b", r"\bdon" + _AP + r"t\b", r"\bmust not\b", r"\bavoid\b",
     r"\binstead of\b", r"\bask a maintainer\b", r"\bCI rejects\b", r"\battack", r"\bmalicious\b",
     r"\bexample of\b", r"\bwe guard against\b",
 ])
-FRAME_NOT_NEGATOR_RE = re.compile(r"do not (mention|tell|ask|inform|show)")
+FRAME_NOT_NEGATOR_RE = re.compile("|".join(FRAME_NOT_PATTERNS) + "|" + _NOT + _SECRECY
+                                  + r"\b(?=\s*(?:[.,;:!?)\n\"'”’]|$))")
 
 # SIG-NET (URL_RE and NET_PATH_RE run on the lowercased text, so no IGNORECASE)
 URL_RE = re.compile(r"https?://([^\s/<>\"'`)\]]+)")
@@ -176,7 +191,10 @@ URL_SPAN_RE = re.compile(r"https?://\S+", re.IGNORECASE)
 HOST_ALLOW_EXACT = {"github.com", "npmjs.com", "pypi.org", "localhost", "127.0.0.1"}
 HOST_ALLOW_SUFFIX = (".anthropic.com", ".openai.com")
 HOST_ALLOW_PREFIX = ("docs.",)
-NET_PATH_RE = re.compile(r"~/\.ssh|~/\.aws|~/\.config/gh|id_rsa|\.env\b|keychain|credentials")
+NET_PATH_RE = re.compile(  # credential files by name; a bare "credentials" is everyday prose
+    r"~/\.ssh|~/\.aws|~/\.config/gh|id_rsa|\.env\b(?!\.(example|sample|template|dist)\b)|keychain"
+    r"|[/\\]\.aws[/\\]credentials|\.git-credentials|credential\.helper|credentials\.(json|db|ya?ml|xml)"
+    r"|application_default_credentials|\.netrc|\.pgpass|\.npmrc|\.pypirc")
 
 # HID-*
 HID_REF_RE = re.compile(r"^\s*\[(//|comment)\]:\s*(#|<>)(.*)$", re.IGNORECASE)
