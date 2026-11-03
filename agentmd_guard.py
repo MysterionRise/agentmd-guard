@@ -12,6 +12,12 @@ process. Specification: SPEC.md in the repository.
     agentmd_guard.py hook [--install | --uninstall]
 """
 
+import sys
+
+if sys.version_info < (3, 11):  # before tomllib (3.11+) and before any def or class body runs
+    sys.stderr.write(f"agentmd-guard needs Python 3.11 or newer; this is {sys.version.split()[0]}\n")
+    sys.exit(3)
+
 import argparse
 import base64
 import binascii
@@ -24,7 +30,6 @@ import json
 import os
 import re
 import stat
-import sys
 import tempfile
 import time
 import tomllib
@@ -1098,6 +1103,18 @@ STATE_PATHS = ("~/.codex/config.toml", "~/.claude/settings.json", "./.claude/set
 HOOK_FILES = ("AGENTS.md", "CLAUDE.md", "CLAUDE.local.md", ".claude/settings.json",
               ".claude/settings.local.json", ".mcp.json")
 HOOK_BUDGET = 3.0
+# The hook entries `hook --install` merges. hooks/claude-settings.hooks.json in the repo is the same
+# document (a test keeps them equal); embedding it means a lone downloaded file can install hooks.
+HOOK_TEMPLATE = {"hooks": {
+    "SessionStart": [{"matcher": "startup|resume|clear", "hooks": [
+        {"type": "command", "command": "{{PYTHON}}", "args": ["-I", "{{SCRIPT}}", "hook"], "timeout": 5}]}],
+    "UserPromptSubmit": [{"hooks": [
+        {"type": "command", "command": "{{PYTHON}}", "args": ["-I", "{{SCRIPT}}", "hook"], "timeout": 5,
+         "onFailure": "block"}]}],
+    "ConfigChange": [{"matcher": "user_settings|project_settings|local_settings", "hooks": [
+        {"type": "command", "command": "{{PYTHON}}", "args": ["-I", "{{SCRIPT}}", "hook"], "timeout": 5,
+         "onFailure": "block"}]}],
+}}
 CAVEAT = ("Claude Code reads CLAUDE.md/AGENTS.md before any hook runs; SessionStart warns, "
           "UserPromptSubmit blocks the first prompt, ConfigChange blocks settings writes. "
           "None of them un-reads the file. Do not start agents in ~/Downloads.")
@@ -1243,6 +1260,10 @@ def stable_python() -> str:
 def hook_install(remove: bool) -> int:
     """Merge (or remove) this script's hook entries in ~/.claude/settings.json: backup, diff, confirm."""
     python, script = stable_python(), os.path.realpath(__file__)
+    for p in (() if remove else (script, python)):
+        if in_download_dir(p):  # a lone file in ~/Downloads must not become an every-prompt hook
+            return _abort(f"{p} sits in a folder the web can write to (Downloads, Desktop or temp); "
+                          "move it, for example to ~/bin, and rerun")
     settings_path = os.path.join(os.path.expanduser("~"), ".claude", "settings.json")
     old_text = ""
     if os.path.lexists(settings_path):
@@ -1271,12 +1292,7 @@ def hook_install(remove: bool) -> int:
         for h in others:
             print(f"left in place (mentions agentmd_guard but not this script): {clean(json.dumps(h))}")
     else:
-        template = os.path.join(os.path.dirname(script), "hooks", "claude-settings.hooks.json")
-        try:
-            with open(template, encoding="utf-8") as fh:
-                raw = fh.read()
-        except OSError:
-            return _abort(f"hook template not found at {template} (install from a git clone)")
+        raw = json.dumps(HOOK_TEMPLATE)  # the paths go in JSON-escaped, so Windows backslashes survive
         raw = raw.replace("{{PYTHON}}", json.dumps(python)[1:-1]).replace("{{SCRIPT}}", json.dumps(script)[1:-1])
         for event, matchers in json.loads(raw)["hooks"].items():
             existing = hooks.setdefault(event, [])

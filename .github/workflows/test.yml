@@ -39,3 +39,11 @@ jobs:
 
       - name: Test suite (fixtures, byte variants, 2 MB performance budget, import hygiene)
         run: uv run python -I -m unittest discover -s tests -v
+
+      # No runner has a 3.9 on PATH, so the in-suite guard test skips here; this step is the CI proof
+      # that an old interpreter gets one stderr line and exit 3 instead of a traceback (exit 1).
+      - name: Python version guard (exit 3 on 3.9)
+        if: runner.os == 'Linux'
+        run: |
+          uv run --no-project --python 3.9 python -I agentmd_guard.py --version || code=$?
+          test "${code:-0}" -eq 3

@@ -6,6 +6,7 @@ exec, and they do not trip on those words inside regex strings or messages.
 """
 
 import ast
+import json
 import os
 import unittest
 
@@ -42,6 +43,13 @@ class HygieneTests(unittest.TestCase):
         rejected on every CI interpreter; 3.12 f-string nesting is accepted by 3.14's parser and is
         caught only by the 3.11 jobs and the 3.9 guard step in CI."""
         ast.parse(self.source, SCRIPT, feature_version=(3, 9))
+
+    def test_hook_template_matches_json_file(self):
+        """HOOK_TEMPLATE is a pure literal equal to hooks/claude-settings.hooks.json as a whole document."""
+        node = next(n for n in self.tree.body if isinstance(n, ast.Assign)
+                    and any(isinstance(t, ast.Name) and t.id == "HOOK_TEMPLATE" for t in n.targets))
+        with open(os.path.join(REPO, "hooks", "claude-settings.hooks.json"), encoding="utf-8") as fh:
+            self.assertEqual(ast.literal_eval(node.value), json.load(fh))
 
     def test_imports_are_on_the_allow_list(self):
         bad = []

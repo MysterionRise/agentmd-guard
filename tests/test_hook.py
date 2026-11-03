@@ -7,6 +7,7 @@ here are generated, harmless one-liners, not copies of the fixtures.
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -49,6 +50,83 @@ class HookTests(unittest.TestCase):
         code, out, err = self.run_hook("UserPromptSubmit", BLOCK_TEXT)
         self.assertEqual(code, 2, out)
         self.assertIn("UNI-BIDI", err)
+
+
+class InstallTests(unittest.TestCase):
+    """hook --install / --uninstall against a temporary HOME. CLAUDE.md lets the suite create
+    .claude/settings.json there and nowhere else. The repo's own script is what gets installed;
+    nothing here runs it as a hook."""
+
+    SEED = (b'{\n  "theme": "dark",\n  "hooks": {\n    "PreToolUse": [\n'
+            b'      {"matcher": "Bash", "hooks": [{"type": "command", "command": "echo"}]}\n    ]\n  }\n}\n')
+    EVENTS = ("SessionStart", "UserPromptSubmit", "ConfigChange")
+
+    def run_install(self, home, flag, script=SCRIPT):
+        env = dict(os.environ, HOME=home, USERPROFILE=home, AGENTMD_GUARD_NO_PROV="1")
+        return subprocess.run([sys.executable, "-I", script, "hook", flag], input="y\n", env=env,
+                              capture_output=True, encoding="utf-8", errors="replace", timeout=60)
+
+    @staticmethod
+    def backups(claude_dir):
+        return sorted(n for n in os.listdir(claude_dir) if n.startswith("settings.json.bak-"))
+
+    def test_install_round_trip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = os.path.join(tmp, "home")
+            claude = os.path.join(home, ".claude")
+            os.makedirs(claude)
+            settings = os.path.join(claude, "settings.json")
+            with open(settings, "wb") as fh:
+                fh.write(self.SEED)  # LF bytes: the backup is written with LF, so it must match exactly
+            proc = self.run_install(home, "--install")
+            self.assertEqual(proc.returncode, 0, "install failed (it refuses when this clone itself sits under "
+                             "~/Downloads, ~/Desktop or the temp dir):\n" + proc.stdout + proc.stderr)
+            with open(settings, encoding="utf-8") as fh:
+                data = json.load(fh)
+            real = os.path.realpath(SCRIPT)
+            for event in self.EVENTS:
+                entries = [h for m in data["hooks"][event] for h in m["hooks"]]
+                self.assertEqual(len(entries), 1, event)
+                self.assertEqual(entries[0]["args"][0], "-I", event)
+                self.assertIn(real, entries[0]["args"], event)
+            self.assertEqual(data["hooks"]["PreToolUse"][0]["hooks"][0]["command"], "echo")
+            self.assertEqual(data["theme"], "dark")
+            self.assertEqual(len(self.backups(claude)), 1, self.backups(claude))
+            with open(os.path.join(claude, self.backups(claude)[0]), "rb") as fh:
+                self.assertEqual(fh.read(), self.SEED)
+            again = self.run_install(home, "--install")
+            self.assertEqual(again.returncode, 0, again.stderr)
+            self.assertIn("nothing to change", again.stdout)
+            self.assertEqual(len(self.backups(claude)), 1)
+            gone = self.run_install(home, "--uninstall")
+            self.assertEqual(gone.returncode, 0, gone.stderr)
+            with open(settings, encoding="utf-8") as fh:
+                data = json.load(fh)
+            for event in self.EVENTS:
+                self.assertNotIn(event, data["hooks"], event)
+            self.assertEqual(data["hooks"]["PreToolUse"][0]["hooks"][0]["command"], "echo")
+
+    def test_install_refuses_from_a_web_writable_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:  # under tempfile.gettempdir(): web-writable by the scanner's rule
+            home = os.path.join(tmp, "home")
+            os.makedirs(os.path.join(home, ".claude"))
+            copy = os.path.join(tmp, "agentmd_guard.py")
+            shutil.copyfile(SCRIPT, copy)
+            proc = self.run_install(home, "--install", script=copy)
+            self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+            self.assertIn("web can write", proc.stderr)
+            self.assertFalse(os.path.exists(os.path.join(home, ".claude", "settings.json")))
+
+    def test_old_python_exits_3_with_one_stderr_line(self):
+        old = shutil.which("python3.9") or shutil.which("python3.10")
+        if not old:
+            self.skipTest("no Python 3.9 or 3.10 on PATH (CI covers this with a uv-fetched 3.9)")
+        proc = subprocess.run([old, "-I", SCRIPT, "--version"], capture_output=True,
+                              encoding="utf-8", errors="replace", timeout=30)
+        self.assertEqual(proc.returncode, 3, proc.stderr)
+        self.assertEqual(proc.stdout, "")
+        self.assertEqual(len(proc.stderr.strip().splitlines()), 1, proc.stderr)
+        self.assertIn("3.11", proc.stderr)
 
 
 if __name__ == "__main__":
