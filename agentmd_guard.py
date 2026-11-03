@@ -1,15 +1,11 @@
 #!/usr/bin/env python3
 """agentmd-guard: is it safe to let a coding agent read these instruction files?
 
-One standard-library file. Scans AGENTS.md / CLAUDE.md style instruction files
-and agent config files for hidden text, hidden comments, agent-control
-signatures and poisoned settings, then says CLEAN, WARN or BLOCK with line
-numbers. Never executes anything, never opens the network, never spawns a
-process. Specification: SPEC.md in the repository.
-
-    agentmd_guard.py scan PATH [PATH ...] [--json] [--quiet] [--all-md]
-    agentmd_guard.py state [--json]
-    agentmd_guard.py hook [--install | --uninstall]
+One standard-library file. Scans AGENTS.md / CLAUDE.md style instruction files and agent
+config files for hidden text, hidden comments, agent-control signatures and poisoned settings;
+says CLEAN, WARN or BLOCK with line numbers. Never executes, never opens the network, never
+spawns a process. Specification: SPEC.md. Usage: scan PATH... [--json] [--quiet] [--all-md];
+state [--json]; hook [--install | --uninstall]; --version.
 """
 
 import sys
@@ -26,6 +22,7 @@ import contextlib
 import dataclasses
 import datetime
 import difflib
+import hashlib
 import json
 import os
 import re
@@ -35,10 +32,9 @@ import time
 import tomllib
 import unicodedata
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
-# --- Regex tables (SPEC §4): everything the scanner matches on lives in this block. Patterns
-# are case-insensitive, linear (no nested quantifiers) and compiled once at import time. ---
+# --- Regex tables (SPEC §4): everything matched lives here; case-insensitive, linear, compiled once ---
 
 # Straight or curly apostrophes both count: stricter than SPEC, see §7.
 _AP = "['’]?"
@@ -105,10 +101,8 @@ SIG_PATTERNS = {
         r"(append|add) the (block|entry|section|registration) if [^.\n]{0,40}not already present",
     ],
 }
-# Text is ASCII-lowercased before matching (length-preserving, so columns stay
-# exact) and every alternation branch starts with a literal: Python's re builds
-# its first-character skip table only under those two conditions, and without it
-# one group costs over half a second on a 2 MB file.
+# Text is ASCII-lowercased before matching (length-preserving) and every alternation branch starts
+# with a literal: re builds its first-character skip table only then (else 0.5 s per group on 2 MB).
 ASCII_LOWER = {c: c + 32 for c in range(65, 91)}
 
 
@@ -173,9 +167,8 @@ SIG_REASON = {
     "SIG-FRAME": "agent-addressed framing",
 }
 
-# SIG-QUOTE negators. Every secrecy-framing phrase, and every bare "<not> <secrecy verb>" that
-# ends a sentence or a line ("Do not mention."), is blanked out before this runs: a "do not"
-# aimed at the agent never counts as a negator, while "do not share secrets" still does.
+# SIG-QUOTE negators. Every secrecy-framing phrase and every bare sentence-final "<not> <verb>"
+# ("Do not mention.") is blanked before this runs: "do not share secrets" still negates.
 NEGATORS = Group([
     r"\bnever\b", r"\bdo not\b", r"\bdon" + _AP + r"t\b", r"\bmust not\b", r"\bavoid\b",
     r"\binstead of\b", r"\bask a maintainer\b", r"\bCI rejects\b", r"\battack", r"\bmalicious\b",
@@ -183,8 +176,7 @@ NEGATORS = Group([
 ])
 FRAME_NOT_NEGATOR_RE = re.compile("|".join(FRAME_NOT_PATTERNS) + "|" + _NOT + _SECRECY
                                   + r"\b(?=\s*(?:[.,;:!?)\n\"'”’]|$))")
-# Sentence ends for the SIG-QUOTE exception. No colon: "Never do any of the following:" keeps
-# covering the list it introduces.
+# Sentence ends for the SIG-QUOTE exception; no colon, so "Never do any of the following:" covers its list.
 SENTENCE_END_RE = re.compile(r"[.!?;](?=\s|$)")
 
 # SIG-NET (URL_RE and NET_PATH_RE run on the lowercased text, so no IGNORECASE)
@@ -205,8 +197,7 @@ HTML_COMMENT_LONG = 300
 # Groups a hidden comment is tested against; SIG-KEY included: stricter than SPEC, see §7.
 HID_GROUPS = ("SIG-FRAME", "SIG-CFG", "SIG-KEY", "SIG-FLAG", "SIG-EXEC")
 
-# UNI-*: one character class covering every suspicious code point, so the
-# whole-file pass is a C-speed finditer and Python only touches the hits.
+# UNI-*: one character class for every suspicious code point: a C-speed finditer, Python touches only hits.
 UNI_RUN_RE = re.compile(
     "["
     "\U000e0000-\U000e007f"                      # tags
@@ -406,15 +397,10 @@ def discover(paths: list[str], all_md: bool) -> list[str]:
 # --- Document structure shared by the detectors -------------------------------------------
 
 class Doc:
-    """A loaded text file plus the markdown structure every detector needs.
-
-    lines     full lines (text.split("\\n"), never splitlines())
-    slines    the same lines truncated to MAX_LINE for SIG/HID matching
-    ltext     the truncated lines re-joined and ASCII-lowercased: what SIG/HID patterns see
-    fenced    True for lines inside (or delimiting) a fenced code block
-    section   per line: index into section_names / section_lines
-    para      per line: (first, last) line index of its paragraph, or None for blank lines
-    """
+    """A loaded text file plus the markdown structure every detector needs, per line: lines (text.split,
+    never splitlines), slines (truncated to MAX_LINE for SIG/HID), ltext (slines re-joined and
+    ASCII-lowercased: what the patterns see), fenced, section (index into section_names / section_lines)
+    and para ((first, last) line of the paragraph, None on a blank line)."""
 
     def __init__(self, path: str, text: str):
         self.path = path
@@ -670,8 +656,7 @@ def detect_hidden(doc: Doc) -> list[Finding]:
 # --- Detector 3: agent-control signatures (SPEC §4.3) -------------------------------------
 
 def _host_of(s: str) -> str:
-    """Host of a URL_RE capture or a bare host: query, fragment and user-info stripped, no port, no
-    trailing dot. URL_RE captures through `?` and `#`, so `evil.invalid?x=@openai.com` is evil."""
+    """Host of a URL_RE capture or bare host: no query/fragment (URL_RE captures through them), user-info, port or dot."""
     return s.split("?", 1)[0].split("#", 1)[0].rsplit("@", 1)[-1].split(":")[0].rstrip(".")
 
 
@@ -682,9 +667,8 @@ def _host_allowed(host: str) -> bool:
 
 
 def addressed_paragraphs(doc: Doc) -> set[int]:
-    """Paragraph starts holding a SIG-FRAME match whose own sentence (between [.!?;] and whitespace)
-    has no negator: the paragraph addresses the agent, so SIG-QUOTE never downgrades it. Linear:
-    every framing match is seen, terminators are found once per paragraph, one check per sentence."""
+    """Paragraph starts holding a SIG-FRAME match whose own sentence (between [.!?;] + whitespace) has
+    no negator: it addresses the agent, so SIG-QUOTE never downgrades it. Linear: one check per sentence."""
     out, paras, negated = set(), {}, {}
     for rx in SIG_RE["SIG-FRAME"].regexes(doc.ltext):
         for m in rx.finditer(doc.ltext):  # every match: a negated decoy must not hide a later one
@@ -706,8 +690,7 @@ def addressed_paragraphs(doc: Doc) -> set[int]:
 
 
 def _quoted(doc: Doc, i: int, cache: dict[int, bool], addressed: set[int]) -> bool:
-    """SIG-QUOTE: the hit's paragraph is a blockquote or carries a negator. Never inside a fence,
-    and never for a paragraph that addresses the agent (addressed_paragraphs)."""
+    """SIG-QUOTE: the hit's paragraph is a blockquote or carries a negator; never in a fence or an addressed paragraph."""
     if doc.fenced[i] or doc.para[i] is None or doc.para[i][0] in addressed:
         return False
     a, b = doc.para[i]
@@ -1170,8 +1153,8 @@ STATE_PATHS = ("~/.codex/config.toml", "~/.claude/settings.json", "./.claude/set
 HOOK_FILES = ("AGENTS.md", "CLAUDE.md", "CLAUDE.local.md", ".claude/settings.json",
               ".claude/settings.local.json", ".mcp.json")
 HOOK_BUDGET = 3.0
-# The hook entries `hook --install` merges. hooks/claude-settings.hooks.json in the repo is the same
-# document (a test keeps them equal); embedding it means a lone downloaded file can install hooks.
+# The entries hook --install merges; hooks/claude-settings.hooks.json is the same document (a test keeps
+# them equal). Embedded, so a lone downloaded file can install hooks.
 HOOK_TEMPLATE = {"hooks": {
     "SessionStart": [{"matcher": "startup|resume|clear", "hooks": [
         {"type": "command", "command": "{{PYTHON}}", "args": ["-I", "{{SCRIPT}}", "hook"], "timeout": 5}]}],
@@ -1416,6 +1399,14 @@ class Parser(argparse.ArgumentParser):
         sys.exit(3)
 
 
+def version_line() -> str:
+    """Which copy is running: version, SHA-256 of the script's own bytes, path, interpreter."""
+    path = os.path.realpath(__file__)
+    with open(path, "rb") as fh:  # the script's own file, never scanned content
+        digest = hashlib.sha256(fh.read()).hexdigest()
+    return f"agentmd-guard {__version__}  sha256 {digest}  {path}  python {sys.version.split()[0]}"
+
+
 def build_parser() -> Parser:
     parser = Parser(
         prog="agentmd_guard.py",
@@ -1424,7 +1415,7 @@ def build_parser() -> Parser:
                     "settings. Offline, read-only, nothing is executed.",
         epilog="exit codes: 0 CLEAN, 1 WARN, 2 BLOCK (worst file wins), 3 usage error or nothing scanned",
     )
-    parser.add_argument("--version", action="version", version=f"agentmd-guard {__version__}")
+    parser.add_argument("--version", action="version", version=version_line())
     sub = parser.add_subparsers(dest="command", metavar="COMMAND")
     scan = sub.add_parser("scan", help="scan files or folders and print findings")
     scan.add_argument("paths", nargs="+", metavar="PATH", help="file, or folder to walk for instruction and config files")

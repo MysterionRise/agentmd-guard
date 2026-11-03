@@ -1,0 +1,34 @@
+# Security policy
+
+agentmd-guard is a scanner: it reads files and prints findings. The promises below are
+what this policy covers.
+
+## Reporting
+
+Use GitHub's private vulnerability reporting ("Report a vulnerability" under the Security
+tab). It is enabled when the repository is public; until then, open an issue titled
+"security contact" with no details and the maintainer will reach out. Do not post
+payloads or working bypasses in public issues.
+
+## In scope
+
+- The scanner executing, importing or evaluating anything derived from a scanned file;
+  any network access; following a symlink; writing anywhere except
+  `~/.claude/settings.json` through `hook --install` after an explicit confirmation.
+- Output that lets a scanned file hide text from the reader or inject terminal escapes
+  (every printed string renders invisible characters as `U+XXXX`).
+- A 2 MB input that takes more than a second to scan: a planted file must not be able
+  to time the hook out.
+- The hook failing open: a crash or timeout that lets a BLOCK-level file through on
+  `UserPromptSubmit`.
+- A config value under a secret-looking key printed unredacted.
+
+## Out of scope
+
+- Rewording that defeats the signature layer. That is a known gap (README, "Known
+  gaps"); file an ordinary issue describing the shape of the text, using the scanner's
+  own escaped `--json` excerpt rather than the file.
+
+## Supported versions
+
+The latest release only. `--version` says which copy you are running.

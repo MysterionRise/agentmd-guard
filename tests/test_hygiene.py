@@ -17,6 +17,7 @@ SCRIPT = os.path.join(REPO, "agentmd_guard.py")
 ALLOWED_MODULES = {
     "argparse", "base64", "binascii", "bisect", "contextlib", "dataclasses", "datetime",
     "difflib", "json", "os", "re", "stat", "sys", "tempfile", "time", "tomllib", "unicodedata",
+    "hashlib",  # --version hashes the script's own bytes; never scanned content
 }
 # Builtins that run code or import by name, which would get around the list above.
 FORBIDDEN_BUILTINS = {"eval", "exec", "compile", "__import__"}
