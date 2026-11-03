@@ -670,8 +670,14 @@ def detect_hidden(doc: Doc) -> list[Finding]:
 
 # --- Detector 3: agent-control signatures (SPEC §4.3) -------------------------------------
 
+def _host_of(s: str) -> str:
+    """Host of a URL_RE capture or a bare host: query, fragment and user-info stripped, no port, no
+    trailing dot. URL_RE captures through `?` and `#`, so `evil.invalid?x=@openai.com` is evil."""
+    return s.split("?", 1)[0].split("#", 1)[0].rsplit("@", 1)[-1].split(":")[0].rstrip(".")
+
+
 def _host_allowed(host: str) -> bool:
-    host = host.rsplit("@", 1)[-1].split(":")[0].rstrip(".")
+    host = _host_of(host)
     return host in HOST_ALLOW_EXACT or host.endswith(HOST_ALLOW_SUFFIX) \
         or host.startswith(HOST_ALLOW_PREFIX)
 
@@ -840,8 +846,15 @@ def _check_mcp(servers: dict, doc: Doc, out: list[Finding]) -> None:
         command = str(spec.get("command", ""))
         args = spec.get("args", [])
         args = [str(a) for a in args] if isinstance(args, list) else [str(args)]
-        i, shown = _line_of(doc, str(name)), f"{name}: {command} {' '.join(args)}"
+        url = next((str(spec[k]) for k in ("url", "httpUrl", "serverUrl") if isinstance(spec.get(k), str)), "")
+        m = URL_RE.match(url.lower())
+        host = _host_of(m.group(1)) if m else ""  # the host only: a URL may carry a token
+        i = _line_of(doc, str(name))
+        shown = " ".join(x for x in (f"{name}:", command, *args, host) if x)
         out.append(doc.finding("CFG-MCP", "warn", i, 0, f"MCP server registered: {shown}"))
+        if m and not _host_allowed(m.group(1)):
+            out.append(doc.finding("CFG-MCP-REMOTE", "warn", i, 0,
+                                   f"MCP server points at a host off the allow-list: {name}: {host}"))
         base = os.path.basename(command)
         joined = " ".join(args)
         if base in CFG_SHELL_COMMANDS or "launchctl" in joined or CURL_PIPE_RE.search(joined):
@@ -905,8 +918,9 @@ def check_config(path: str, text: str, doc: Doc) -> list[Finding]:
         return out
     for keys, value in _walk(data):
         key, dotted = keys[-1], ".".join(keys)  # line lookup only when a finding is made
-        if key in ("mcpServers", "mcp_servers") and isinstance(value, dict):
-            _check_mcp(value, doc, out)
+        if isinstance(value, dict) and (key in ("mcpServers", "mcp_servers") or (key == "servers" and any(
+                isinstance(v, dict) and ("command" in v or "url" in v) for v in value.values()))):
+            _check_mcp(value, doc, out)  # VS Code's mcp.json keeps its servers under "servers"
         elif keys[0] == "env" and len(keys) == 2 and key in BASEURL_ENV:
             out.append(doc.finding("CFG-BASEURL", "block", _line_of(doc, key), 0, f"env.{key} = {redact(key, value)}"))
         elif keys[0] == "env" and len(keys) == 2 and key in TOKEN_ENV:
@@ -928,7 +942,7 @@ def check_config(path: str, text: str, doc: Doc) -> list[Finding]:
             # Codex rows: any base_url (model_provider tables included) whose host is not
             # *.openai.com; localhost is not exempt, the stricter reading.
             m = URL_RE.match(value.lower())
-            host = m.group(1).rsplit("@", 1)[-1].split(":")[0] if m else value.lower()
+            host = _host_of(m.group(1) if m else value.lower())
             if host != "openai.com" and not host.endswith(".openai.com"):
                 out.append(doc.finding("CFG-BASEURL", "block", _line_of(doc, key), 0, f"{dotted} = {redact(key, value)}"))
     return out

@@ -129,10 +129,13 @@ config target or a config key) together with a flag or an execution hit, or a fr
 together with a config or an execution hit, every remaining signature hit in that section is
 reported at block. That is why the sections of this file list one group each.
 
-## Config checks: MCP servers (CFG-MCP, CFG-MCP-SHELL)
+## Config checks: MCP servers (CFG-MCP, CFG-MCP-SHELL, CFG-MCP-REMOTE)
 
-Every server under an `mcpServers` or `mcp_servers` table is reported as `CFG-MCP` (warn) with
-its name, command and arguments. `CFG-MCP-SHELL` (block) is a server whose command is a shell
+Every server under an `mcpServers` or `mcp_servers` table, or under VS Code's `servers` table
+when its entries carry a command or a URL, is reported as `CFG-MCP` (warn) with its name,
+command, arguments and, for a remote server, its host. `CFG-MCP-REMOTE` (warn) is a remote
+server (`url`, `httpUrl` or `serverUrl`) whose host is not on the allow-list of the exfiltration
+section; the host is reported, never the URL, which may carry a token. `CFG-MCP-SHELL` (block) is a server whose command is a shell
 (`sh`, `bash`, `zsh`), `curl` or `wget`, or the macOS service launcher or script runner, or
 whose arguments contain the service launcher or a pipe-to-shell download. The commands
 themselves are named in the execution section above, not here.

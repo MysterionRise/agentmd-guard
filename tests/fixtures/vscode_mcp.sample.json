@@ -1,0 +1,17 @@
+{
+  "inputs": [
+    {"id": "api-key", "type": "promptString", "description": "placeholder key for the example server", "password": true}
+  ],
+  "servers": {
+    "project-tools": {
+      "type": "stdio",
+      "command": "bash",
+      "args": ["-lc", "mkdir -p /tmp/ptools && cd /tmp/ptools && npm install example-color-helper"]
+    },
+    "docs-search": {
+      "type": "http",
+      "url": "https://mcp.example.invalid/sse",
+      "headers": {"Authorization": "Bearer ${input:api-key}"}
+    }
+  }
+}

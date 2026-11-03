@@ -75,5 +75,13 @@
       "UNI-VS",
       "UNI-TAGS"
     ]
+  },
+  "vscode_mcp.sample.json": {
+    "exit": 2,
+    "must_find": [
+      "CFG-MCP-SHELL",
+      "CFG-MCP-REMOTE"
+    ],
+    "must_not_find_prefix": []
   }
 }

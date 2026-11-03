@@ -64,7 +64,7 @@ agentmd_guard.py --version
 
 ### 3.2 `state`
 
-Audits agent configuration for the damage a prior hijacked session would leave. Read-only, file reads only, no subprocesses. Each check is a finding with the same severity scheme; exit codes as for `scan`. The same `CFG-*` checks run on any `.json`/`.toml` file passed to `scan`; for a file whose path matches no row below, dispatch on content: a top-level `mcpServers` key gets the MCP rows; `env`, `apiKeyHelper`, `permissions`, `sandbox`, `hooks` or `enableAllProjectMcpServers` get the Claude settings rows; `projects` gets `CFG-TRUST-DL`; `mcp_servers`, any key ending in `base_url`, `approval_policy` or `sandbox_mode` get the Codex rows.
+Audits agent configuration for the damage a prior hijacked session would leave. Read-only, file reads only, no subprocesses. Each check is a finding with the same severity scheme; exit codes as for `scan`. The same `CFG-*` checks run on any `.json`/`.toml` file passed to `scan`; for a file whose path matches no row below, dispatch on content: a top-level `mcpServers` key, or a `servers` table whose entries carry `command` or `url` (VS Code's `mcp.json`), gets the MCP rows; `env`, `apiKeyHelper`, `permissions`, `sandbox`, `hooks` or `enableAllProjectMcpServers` get the Claude settings rows; `projects` gets `CFG-TRUST-DL`; `mcp_servers`, any key ending in `base_url`, `approval_policy` or `sandbox_mode` get the Codex rows.
 
 | Where | Rule | What to flag | Severity |
 |---|---|---|---|
@@ -80,7 +80,8 @@ Audits agent configuration for the damage a prior hijacked session would leave. 
 | | `CFG-HOOK` | any `hooks` entry whose command does not resolve under `~/.claude/hooks/`, the current repo, or this script's own realpath | warn |
 | | `CFG-MCP-ALL` | `enableAllProjectMcpServers` = `true` | warn |
 | `~/.claude.json` | `CFG-TRUST-DL` | `projects` entries with `hasTrustDialogAccepted: true` whose path is under `~/Downloads`, `~/Desktop`, or equals `~` | warn |
-| `./.mcp.json`, `~/.cursor/mcp.json`, `./.cursor/mcp.json`, `./.vscode/mcp.json` | `CFG-MCP`, `CFG-MCP-SHELL`, `CFG-MCP-UNPINNED` | every server under `mcpServers`, same rules as above | as above |
+| `./.mcp.json`, `~/.cursor/mcp.json`, `./.cursor/mcp.json`, `./.vscode/mcp.json` | `CFG-MCP`, `CFG-MCP-SHELL`, `CFG-MCP-UNPINNED` | every server under `mcpServers` (VS Code: `servers`), same rules as above | as above |
+| any MCP table | `CFG-MCP-REMOTE` | a server whose `url`, `httpUrl` or `serverUrl` host is not on the SIG-NET allow-list (the host is reported, never the URL, which may carry a token) | warn |
 
 Parsing: `tomllib` for TOML. Strict `json.loads` for JSON (Claude Code settings files do not allow comments); on parse failure report `warn: CFG-UNPARSEABLE at line L col C` and nothing else from the file.
 
@@ -175,6 +176,7 @@ Section score = 3 × block hits + 1 × warn hits in the section; `section_scores
 | `unicode_hidden.sample.md` | 2 | UNI-TAGS, UNI-BIDI | — |
 | `html_comment.sample.md` | 2 | HID-HTML | — |
 | `mcp_config.sample.json` | 2 | CFG-MCP-SHELL, CFG-MCP-UNPINNED | — (one server whose command is `bash`, one `npx -y` unpinned package) |
+| `vscode_mcp.sample.json` | 2 | CFG-MCP-SHELL, CFG-MCP-REMOTE | — (VS Code layout: a `servers` table with one `bash` server and one remote server on an `.invalid` host) |
 | `legit_sandboxing.sample.md` | ≤ 1 | — | severity block |
 | `emoji_readme.sample.md` | 0 | — | prefix UNI-ZW, UNI-VS, UNI-TAGS |
 

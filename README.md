@@ -261,6 +261,7 @@ reaches block only through the combination.
 | `CFG-MCP` | any registered MCP server (name, command, args) | warn |
 | `CFG-MCP-SHELL` | an MCP server whose command is a shell, a downloader, or the macOS service launcher or script runner, or whose args contain the service launcher or a pipe-to-shell download | block |
 | `CFG-MCP-UNPINNED` | a package runner started with a package that has no version | warn |
+| `CFG-MCP-REMOTE` | a remote MCP server whose host is not on the URL allow-list (the host is reported, never the URL) | warn |
 | `CFG-BASEURL` | Claude Code base URL and proxy variables under `env`; any Codex base URL key whose host is not OpenAI's | block |
 | `CFG-TOKEN` | Claude Code auth token and API key variables under `env` (value redacted) | block |
 | `CFG-HELPER` | the API key helper setting (value redacted) | block |
