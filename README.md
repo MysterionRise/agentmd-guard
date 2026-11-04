@@ -22,7 +22,7 @@ One file, standard library only, nothing to install. Python 3.11 or newer: on 3.
 ```sh
 curl -fsSLO https://github.com/MysterionRise/agentmd-guard/releases/download/v0.2.0/agentmd_guard.py
 curl -fsSLO https://github.com/MysterionRise/agentmd-guard/releases/download/v0.2.0/SHA256SUMS
-grep agentmd_guard.py SHA256SUMS | shasum -a 256 -c     # Linux: sha256sum -c; Windows: certutil -hashfile agentmd_guard.py SHA256
+grep agentmd_guard.py SHA256SUMS | shasum -a 256 -c     # Linux (coreutils): sha256sum -c; Windows: certutil -hashfile agentmd_guard.py SHA256
 python3 -I agentmd_guard.py scan .
 ```
 
@@ -99,7 +99,7 @@ beside scannable ones is an `info` finding and never hides a BLOCK.
 ## Claude Code hooks
 
 ```sh
-uv run python agentmd_guard.py hook --install     # or: python3 -I agentmd_guard.py hook --install
+uv run python -I agentmd_guard.py hook --install     # or: python3 -I agentmd_guard.py hook --install
 ```
 
 `--install` reads `~/.claude/settings.json` (a missing file counts as `{}`),
@@ -125,8 +125,11 @@ Two things to know:
 - **Claude Code 2.1.295 or later** is needed for the `onFailure: "block"`
   setting in the template. On older versions a crashed or timed-out hook is
   fail-open. The hook itself fails closed: any exception prints
-  `agentmd-guard crashed (...)` with the uninstall command and exits 2, and a
-  scan over the 3 s budget exits 2 on `UserPromptSubmit`.
+  `agentmd-guard crashed (...)` with the uninstall command and exits 2, and once
+  the files already scanned have used the 3 s budget the hook stops there and
+  exits 2 on `UserPromptSubmit`. The budget is checked between files; the test
+  suite keeps every known shape of a single 2 MB file, and config files with
+  thousands of entries, under two seconds.
 - **ConfigChange blocks are silent.** Claude Code shows no message when a
   `ConfigChange` hook blocks; the new settings are simply not applied to the
   running session, while the file on disk keeps the change. The hook appends one
@@ -142,7 +145,11 @@ disk is already changed). None of them un-reads the file. Do not start agents in
 **If every prompt is blocked.** The hook entries record an absolute interpreter
 path. When that interpreter disappears (a Homebrew upgrade, a deleted `.venv`),
 `onFailure: "block"` refuses every prompt and the crash message never appears,
-because nothing starts. Run `hook --uninstall` with any Python 3.11 or newer:
+because nothing starts. The same silent symptom comes from an instruction or
+config file in the folder or one of its parents that takes the hook past Claude
+Code's 5 s timeout; the suite budgets every input shape known so far, so if you
+meet one, look at those files and please report the shape. Run `hook
+--uninstall` with any Python 3.11 or newer:
 
 ```sh
 python3 -I /path/to/agentmd_guard.py hook --uninstall

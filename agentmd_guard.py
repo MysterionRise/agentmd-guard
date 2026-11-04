@@ -352,9 +352,14 @@ def read_candidate(path: str) -> tuple[str | None, list[Finding]]:
     data = b"".join(chunks)
     if len(data) > MAX_BYTES:
         return None, [_info("FILE-TOO-LARGE", "too large (over 2 MB), not scanned")]
+    findings: list[Finding] = []
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):  # UTF-16 with a byte-order mark (Notepad's "Unicode"): text
+        text = data.decode("utf-16", errors="replace")
+        if "\ufffd" in text:
+            findings.append(_info("FILE-ENCODING", "not valid UTF-16; undecodable bytes replaced", "warn"))
+        return text.replace("\r\n", "\n"), findings
     if b"\x00" in data[:NUL_PROBE]:
         return None, [_info("FILE-BINARY", "binary, not scanned")]
-    findings: list[Finding] = []
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError:
@@ -1078,8 +1083,8 @@ class FileReport:
     def count(self, severity: str) -> int:
         return sum(1 for f in self.findings if f.severity == severity)
 
-    def as_json(self) -> dict:
-        return {"path": clean(self.path), "verdict": self.verdict, "provenance": self.provenance,
+    def as_json(self) -> dict:  # the raw path, so a consumer can open it; JSON escaping keeps control characters out
+        return {"path": self.path, "verdict": self.verdict, "provenance": self.provenance,
                 "findings": [f.as_json() for f in self.findings], "section_scores": self.section_scores}
 
 
@@ -1318,7 +1323,7 @@ def cmd_state(args) -> int:
     present, absent = state_paths(cwd)
     reports = [scan_file(p) for p in present]
     if args.json:
-        print_json(reports, {"checked": {"cwd": clean(cwd), "present": [clean(p) for p in present], "absent": absent}})
+        print_json(reports, {"checked": {"cwd": cwd, "present": present, "absent": absent}})
     else:
         if not reports:  # say CLEAN out loud: "did nothing" must not look like "found nothing"
             print(f"verdict: CLEAN  no agent configs found ({len(absent)} paths checked under {clean(cwd)})")

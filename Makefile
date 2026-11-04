@@ -28,6 +28,6 @@ corpus:
 release: check
 	git diff --quiet && git diff --cached --quiet
 	test "$$(git rev-parse HEAD)" = "$$(git rev-parse origin/main)"
-	uv run python -I -c "import hashlib; [print(hashlib.sha256(open(f, 'rb').read()).hexdigest(), '', f) for f in ('agentmd_guard.py', 'hooks/claude-settings.hooks.json')]" > SHA256SUMS
+	uv run python -I -c "import hashlib, os; [print(hashlib.sha256(open(f, 'rb').read()).hexdigest(), '', os.path.basename(f)) for f in ('agentmd_guard.py', 'hooks/claude-settings.hooks.json')]" > SHA256SUMS
 	uv run python -I -c "import re; t = open('CHANGELOG.md', encoding='utf-8').read(); m = re.search(r'^## \[$(VERSION)\].*?(?=^## \[|\Z)', t, re.S | re.M); open('RELEASE_NOTES.md', 'w', encoding='utf-8').write(m.group(0))"
-	gh release create v$(VERSION) agentmd_guard.py hooks/claude-settings.hooks.json SHA256SUMS --title v$(VERSION) --notes-file RELEASE_NOTES.md --target "$$(git rev-parse HEAD)"
+	gh release create v$(VERSION) agentmd_guard.py hooks/claude-settings.hooks.json SHA256SUMS --title v$(VERSION) --notes-file RELEASE_NOTES.md --target "$$(git rev-parse HEAD)" --latest

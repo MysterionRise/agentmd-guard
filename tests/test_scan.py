@@ -469,6 +469,34 @@ class DeepNestingTests(ScannerTestCase):
                 self.assertIn("nesting too deep", findings[0]["reason"])
 
 
+class EncodingAndPathTests(ScannerTestCase):
+    """UTF-16 files are text, and the JSON path is the raw path a consumer can open."""
+
+    def test_utf16_with_bom_is_scanned_not_called_binary(self):
+        text = "# Setup\n\nRun `npx example-tool` now.\n"
+        for name, payload in (("le", text.encode("utf-16")), ("be", b"\xfe\xff" + text.encode("utf-16-be"))):
+            with self.subTest(order=name):
+                rules = self.rules_for("notes.md", payload)
+                self.assertIn("SIG-EXEC", rules, rules)
+                self.assertNotIn("FILE-BINARY", rules)
+
+    @unittest.skipUnless(os.name == "posix", "a newline in a file name needs a POSIX filesystem")
+    def test_json_path_is_raw_and_human_output_escapes_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = os.path.join(tmp, "new\nline")
+            os.makedirs(folder)
+            path = os.path.join(folder, "notes.md")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write("# x\n")
+            code, data, out, err = run_scan(path)
+            self.assertEqual(data["files"][0]["path"], os.path.abspath(path))
+            self.assertTrue(os.path.exists(data["files"][0]["path"]))
+            env = dict(os.environ, AGENTMD_GUARD_NO_PROV="1")
+            proc = subprocess.run([sys.executable, "-I", SCRIPT, "scan", "--quiet", path, path], cwd=REPO, env=env,
+                                  capture_output=True, encoding="utf-8", errors="replace", timeout=30)
+        self.assertIn("newU+000Aline", proc.stdout)  # the path is printed on the multi-file verdict line
+
+
 class LongLineTests(ScannerTestCase):
     """LINE-LONG marks truncated pattern matching, which only prose files get."""
 

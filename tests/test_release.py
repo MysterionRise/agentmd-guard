@@ -6,6 +6,7 @@ Both run the scanner as a subprocess; the fixture is data, only its path is pass
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tomllib
@@ -38,6 +39,11 @@ class VersionTests(unittest.TestCase):
             self.assertEqual(tokens[3], hashlib.sha256(fh.read()).hexdigest())  # CRLF-safe: same bytes
         self.assertEqual(tokens[-2], "python")
         self.assertRegex(tokens[-1], r"^\d+\.\d+\.\d+")
+
+    def test_readme_quickstart_pins_the_released_version(self):
+        with open(os.path.join(REPO, "README.md"), encoding="utf-8") as fh:
+            pins = set(re.findall(r"/releases/download/v(\d+\.\d+\.\d+)/", fh.read()))
+        self.assertEqual(pins, {pyproject_version()}, "the quickstart must download the version being released")
 
 
 class SchemaTests(unittest.TestCase):

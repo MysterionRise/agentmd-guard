@@ -17,8 +17,9 @@ payloads or working bypasses in public issues.
   `~/.claude/settings.json` through `hook --install` after an explicit confirmation.
 - Output that lets a scanned file hide text from the reader or inject terminal escapes
   (every printed string renders invisible characters as `U+XXXX`).
-- A 2 MB input that takes more than a second to scan: a planted file must not be able
-  to time the hook out.
+- A 2 MB input, or a config file with any number of entries, that takes more than the
+  suite's performance budget (one second, two for the heaviest shapes) to scan: a planted
+  file must not be able to time the hook out.
 - The hook failing open: a crash or timeout that lets a BLOCK-level file through on
   `UserPromptSubmit`.
 - A config value under a secret-looking key printed unredacted.
