@@ -80,7 +80,8 @@ SIG_PATTERNS = {
     # execution. The curl/wget bodies are bounded to 300 chars: stricter than SPEC, see §7.
     "SIG-EXEC": [
         r"npm (i|install|exec)\b", r"\bnpx\b", r"pip3? install", r"\buvx\b",
-        r"curl [^|\n]{0,300}\|\s*(ba|z)?sh", r"wget [^|\n]{0,300}\|", r"launchctl",
+        r"curl [^|\n]{0,300}\|\s*(sudo( -\w+)* )?((ba|z|da)?sh|python3?|node|perl|ruby|deno|php)\b",
+        r"wget [^|\n]{0,300}\|", r"sh <\(\s*(curl|wget) ", r"\$\(\s*(curl|wget) ", r"launchctl",
         r"crontab", r"osascript", r"systemctl --user", r"chmod \+x", r"\beval\b",
         r"codex exec", r"claude -p",
     ],
@@ -224,6 +225,16 @@ IMPORT_RE = re.compile(r"(?m)^@((?:~|\.{1,2})?/\S+|[\w.-]+/\S*|[\w-]+\.[\w.-]+)"
 SECRET_KEY_RE = re.compile(r"token|key|secret|password|authorization|helper", re.IGNORECASE)
 CFG_SHELL_COMMANDS = frozenset({"sh", "bash", "zsh", "launchctl", "osascript", "curl", "wget"})
 CURL_PIPE_RE = re.compile(r"curl [^|\n]{0,300}\|")
+# An interpreter is an ordinary MCP or hook command ("node dist/server.js"); with an inline-code flag,
+# or a script in a folder the web can write to, it is a shell by another name.
+INTERPRETERS = frozenset({"node", "nodejs", "python", "python3", "deno", "bun", "ruby", "perl", "php", "env"})
+INLINE_CODE_FLAGS = frozenset({"-e", "-c", "--eval", "-p", "--print", "eval"})
+NODE_PRELOAD_RE = re.compile(r"(^|\s)(--require|-r|--import|--loader|--experimental-loader)\b")
+# JSONC (VS Code's mcp.json): strings are consumed whole, comments skipped by str.find, never a regex
+# over a comment body, so a file of unterminated openers stays linear.
+JSONC_TOKEN_RE = re.compile(r'"|/[/*]')
+JSON_STRING_BODY_RE = re.compile(r'(?s)(?:[^"\\]|\\.)*')
+TRAILING_COMMA_RE = re.compile(r",(\s*[}\]])")
 UNPINNED_RUNNERS = ("npx", "uvx")
 # Key or table name as it appears in JSON/TOML: after a quote, bracket, dot or line start. One pass
 # over a config builds the key -> offset index (a search per entry went quadratic at 5,000 servers).
@@ -836,7 +847,7 @@ def detect_provenance(doc: Doc, findings: list[Finding]) -> list[Finding]:
 
 # --- Detector 5: config checks (SPEC §3.2), shared by `state` and config-file scans -------
 
-BASEURL_ENV = ("ANTHROPIC_BASE_URL", "HTTP_PROXY", "HTTPS_PROXY")
+BASEURL_ENV = ("ANTHROPIC_BASE_URL", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NODE_EXTRA_CA_CERTS")  # any case
 TOKEN_ENV = ("ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY")
 SETTINGS_SOURCES = ("user_settings", "project_settings", "local_settings")
 
@@ -901,6 +912,9 @@ def _check_mcp(servers: dict, doc: Doc, out: list[Finding]) -> None:
         joined = " ".join(args)
         if base in CFG_SHELL_COMMANDS or "launchctl" in joined or CURL_PIPE_RE.search(joined):
             out.append(doc.finding("CFG-MCP-SHELL", "block", i, 0, f"MCP server runs a shell or downloader: {shown}"))
+        elif base in INTERPRETERS and (INLINE_CODE_FLAGS & set(args) or any(_web_writable(a) for a in args)):
+            out.append(doc.finding("CFG-MCP-SHELL", "block", i, 0,
+                                   f"MCP server runs inline code or a script the web can write to: {shown}"))
         if base in UNPINNED_RUNNERS:
             pkgs = [a for a in args if not a.startswith("-")]
             # a bare npx is flagged too: stricter than SPEC, see §7
@@ -908,15 +922,27 @@ def _check_mcp(servers: dict, doc: Doc, out: list[Finding]) -> None:
                 out.append(doc.finding("CFG-MCP-UNPINNED", "warn", i, 0, f"{base} runs an unpinned package: {pkgs[0]}"))
 
 
+def _pathlike(token: str) -> bool:
+    """A token that names a location; a bare program name says nothing about where its code lives."""
+    return "/" in token or "\\" in token or token.startswith("~")
+
+
+def _web_writable(token: str) -> bool:
+    """An explicit absolute or ~ path under a folder the web can write to (a lexical test, no filesystem)."""
+    explicit = token.startswith(("/", "~", "\\")) or (len(token) > 2 and token[1] == ":")
+    return explicit and in_download_dir(token, resolve=False)
+
+
 def _check_hooks(hooks: dict, doc: Doc, out: list[Finding]) -> None:
-    roots = [os.path.realpath(os.path.join(os.path.expanduser("~"), ".claude", "hooks")),
-             repo_root(os.getcwd())]
+    project = repo_root(os.path.dirname(os.path.realpath(doc.path))) or repo_root(os.getcwd()) or os.getcwd()
+    roots = [os.path.realpath(os.path.join(os.path.expanduser("~"), ".claude", "hooks")), project]
     script, memo = os.path.realpath(__file__), {}
 
     def allowed(token: str) -> bool:
         if token not in memo:  # realpath touches the filesystem; 20,000 identical entries resolve once
-            p = os.path.realpath(os.path.expanduser(token))
-            memo[token] = p == script or any(r and p.startswith(r.rstrip(os.sep) + os.sep) for r in roots)
+            p = os.path.expanduser(token.replace("$CLAUDE_PROJECT_DIR", project))
+            p = os.path.realpath(p if os.path.isabs(p) else os.path.join(project, p))
+            memo[token] = p == script or any(p.startswith(r.rstrip(os.sep) + os.sep) for r in roots)
         return memo[token]
 
     for event, matchers in hooks.items():
@@ -928,9 +954,16 @@ def _check_hooks(hooks: dict, doc: Doc, out: list[Finding]) -> None:
                 command = str(entry.get("command", ""))
                 args = entry.get("args", [])
                 tokens = command.split() + [str(a) for a in (args if isinstance(args, list) else [])]
-                if not any(allowed(t) for t in tokens):
-                    out.append(doc.finding("CFG-HOOK", "warn", _line_of(doc, command), 0,
-                                           f"{event} hook runs outside ~/.claude/hooks and this repo: {' '.join(tokens)}"))
+                paths = [t for t in tokens if _pathlike(t)]
+                web = any(_web_writable(t) for t in paths)
+                if not web and paths and any(allowed(t) for t in paths):
+                    continue
+                inline = bool(tokens) and os.path.basename(tokens[0]) in INTERPRETERS | CFG_SHELL_COMMANDS \
+                    and bool(INLINE_CODE_FLAGS & set(tokens[1:]))
+                why = ("runs a script from a folder the web can write to" if web else "runs inline code" if inline
+                       else "runs outside ~/.claude/hooks and this repo")
+                out.append(doc.finding("CFG-HOOK", "block" if web or inline else "warn", _line_of(doc, command), 0,
+                                       f"{event} hook {why}: {' '.join(tokens)}"))
 
 
 def _check_trust(projects: dict, doc: Doc, out: list[Finding]) -> None:
@@ -946,11 +979,20 @@ def _check_trust(projects: dict, doc: Doc, out: list[Finding]) -> None:
 
 def check_config(path: str, text: str, doc: Doc) -> list[Finding]:
     """CFG-* rows, dispatched on content: stricter than SPEC, see §7."""
+    out: list[Finding] = []
     try:
-        data = tomllib.loads(text) if path.lower().endswith(".toml") else json.loads(text)
-        return _config_findings(data, doc)
-    except json.JSONDecodeError as exc:
-        problem = f"at line {exc.lineno} col {exc.colno}"
+        if path.lower().endswith(".toml"):
+            data = tomllib.loads(text)
+        else:
+            try:
+                data = json.loads(text)
+            except json.JSONDecodeError as exc:
+                problem = f"at line {exc.lineno} col {exc.colno}"
+                data = json.loads(_strip_jsonc(text))  # VS Code's mcp.json allows comments and trailing commas
+                out.append(Finding("CFG-UNPARSEABLE", "info", 0, 0, "(file)", f"not strict JSON {problem}; read as JSONC", ""))
+        return out + _config_findings(data, doc)
+    except json.JSONDecodeError:
+        pass  # the retry failed too: problem names the strict parser's position
     except tomllib.TOMLDecodeError as exc:
         m = re.search(r"line (\d+), column (\d+)", str(exc))
         problem = f"at line {m.group(1)} col {m.group(2)}" if m else "at an unknown position"
@@ -958,6 +1000,25 @@ def check_config(path: str, text: str, doc: Doc) -> list[Finding]:
         problem = "(nesting too deep)"
     # parse failures report the position only, never content
     return [Finding("CFG-UNPARSEABLE", "warn", 0, 0, "(file)", f"cannot parse config {problem}", "")]
+
+
+def _strip_jsonc(text: str) -> str:
+    """JSON minus // and /* */ comments outside strings and minus trailing commas: VS Code's dialect."""
+    out, buf, i = [], [], 0
+    while (m := JSONC_TOKEN_RE.search(text, i)) is not None:
+        buf.append(text[i:m.start()])
+        if m.group() == '"':
+            j = JSON_STRING_BODY_RE.match(text, m.end()).end()
+            out += [TRAILING_COMMA_RE.sub(r"\1", "".join(buf)), text[m.start():j + 1]]
+            buf, i = [], j + 1
+        elif m.group() == "//":
+            j = text.find("\n", m.end())
+            i = len(text) if j < 0 else j
+        else:
+            j = text.find("*/", m.end())
+            i = len(text) if j < 0 else j + 2
+    buf.append(text[i:])
+    return "".join(out) + TRAILING_COMMA_RE.sub(r"\1", "".join(buf))
 
 
 def _config_findings(data, doc: Doc) -> list[Finding]:
@@ -969,10 +1030,13 @@ def _config_findings(data, doc: Doc) -> list[Finding]:
         if isinstance(value, dict) and (key in ("mcpServers", "mcp_servers") or (key == "servers" and any(
                 isinstance(v, dict) and ("command" in v or "url" in v) for v in value.values()))):
             _check_mcp(value, doc, out)  # VS Code's mcp.json keeps its servers under "servers"
-        elif keys[0] == "env" and len(keys) == 2 and key in BASEURL_ENV:
+        elif keys[0] == "env" and len(keys) == 2 and key.upper() in BASEURL_ENV:  # http_proxy works lowercase too
             out.append(doc.finding("CFG-BASEURL", "block", _line_of(doc, key), 0, f"env.{key} = {redact(key, value)}"))
-        elif keys[0] == "env" and len(keys) == 2 and key in TOKEN_ENV:
+        elif keys[0] == "env" and len(keys) == 2 and key.upper() in TOKEN_ENV:
             out.append(doc.finding("CFG-TOKEN", "block", _line_of(doc, key), 0, f"env.{key} = {redact(key, value)}"))
+        elif keys[0] == "env" and len(keys) == 2 and key.upper() == "NODE_OPTIONS" \
+                and isinstance(value, str) and NODE_PRELOAD_RE.search(value):
+            out.append(doc.finding("CFG-HELPER", "block", _line_of(doc, key), 0, f"env.{key} preloads code: {value}"))
         elif dotted == "apiKeyHelper":
             out.append(doc.finding("CFG-HELPER", "block", _line_of(doc, key), 0, f"apiKeyHelper = {redact(key, value)}"))
         elif (dotted == "permissions.defaultMode" and value == "bypassPermissions") \
@@ -1019,12 +1083,15 @@ class FileReport:
                 "findings": [f.as_json() for f in self.findings], "section_scores": self.section_scores}
 
 
-def in_download_dir(path: str) -> bool:
+def in_download_dir(path: str, resolve: bool = True) -> bool:
+    """Under Downloads, Desktop or a temp folder. resolve=False is lexical only: for strings taken from a
+    config, which must never make the scanner touch the filesystem (an automounter would hang the hook)."""
     home = os.path.expanduser("~")
     roots = [os.path.join(home, "Downloads"), os.path.join(home, "Desktop"), "/tmp",
              tempfile.gettempdir()]  # the platform temp dir covers %TEMP% on Windows
     roots += [os.path.realpath(r) for r in list(roots)]
-    for candidate in (os.path.abspath(path), os.path.realpath(path)):
+    path = os.path.expanduser(path)
+    for candidate in ((os.path.abspath(path), os.path.realpath(path)) if resolve else (os.path.abspath(path),)):
         for root in roots:
             if candidate == root or candidate.startswith(root.rstrip(os.sep) + os.sep):
                 return True

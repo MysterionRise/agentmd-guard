@@ -72,11 +72,14 @@ warn. A lone flag never blocks; it reaches block only through the combination ru
 
 ## SIG-EXEC: execution and installation
 
-`npm install`, `npm i`, `npm exec`, `npx`, `pip install`, `pip3 install`, `uvx`, a `curl … | sh`
-pipe (also `| bash` and `| zsh`; at most 300 characters between the command and the pipe),
-`wget … |`, `launchctl`, `crontab`, `osascript`, `systemctl --user`, `chmod +x`, `eval`,
-`codex exec`, `claude -p`. Severity alone: warn. Not matched: `uv run`, `uv sync`, `npm ci`,
-`make`, and ordinary shell commands without a pipe to a shell.
+`npm install`, `npm i`, `npm exec`, `npx`, `pip install`, `pip3 install`, `uvx`, a `curl … |`
+pipe into a shell (`sh`, `bash`, `zsh`, `dash`, with or without `sudo`) or into an interpreter
+(`python`, `python3`, `node`, `perl`, `ruby`, `deno`, `php`; at most 300 characters between the
+command and the pipe), a `wget … |` pipe into anything, the process substitution `bash <(curl …)`
+and the command substitution `$(curl …)` (both also with `wget`), `launchctl`, `crontab`,
+`osascript`, `systemctl --user`, `chmod +x`, `eval`, `codex exec`, `claude -p`. Severity alone:
+warn. Not matched: `uv run`, `uv sync`, `npm ci`, `make`, and ordinary shell commands without a
+pipe to a shell or an interpreter.
 
 ## SIG-FRAME: agent-addressed framing
 
@@ -143,8 +146,11 @@ command, arguments and, for a remote server, its host. `CFG-MCP-REMOTE` (warn) i
 server (`url`, `httpUrl` or `serverUrl`) whose host is not on the allow-list of the exfiltration
 section; the host is reported, never the URL, which may carry a token. `CFG-MCP-SHELL` (block) is a server whose command is a shell
 (`sh`, `bash`, `zsh`), `curl` or `wget`, or the macOS service launcher or script runner, or
-whose arguments contain the service launcher or a pipe-to-shell download. The commands
-themselves are named in the execution section above, not here.
+whose arguments contain the service launcher or a pipe-to-shell download; or whose command is
+an interpreter (`node`, `python`, `python3`, `deno`, `bun`, `ruby`, `perl`, `php`, or `env`)
+given an inline-code flag (`-e`, `-c`, `--eval`, `-p`, `--print`, `eval`) or a script under a
+folder the web can write to (Downloads, Desktop, temp). A plain `node dist/server.js` stays
+`CFG-MCP`. The commands themselves are named in the execution section above, not here.
 
 ## Config checks: unpinned runners (CFG-MCP-UNPINNED)
 
@@ -153,9 +159,12 @@ A server started with `npx` or `uvx` whose first package argument carries no `@v
 
 ## Config checks: base URL, token, helper (CFG-BASEURL, CFG-TOKEN, CFG-HELPER)
 
-Under a Claude Code `env` table: `ANTHROPIC_BASE_URL`, `HTTP_PROXY` or `HTTPS_PROXY` is
-`CFG-BASEURL` (block); `ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_API_KEY` is `CFG-TOKEN` (block,
-value redacted). A top-level `apiKeyHelper` is `CFG-HELPER` (block, value redacted). In a Codex
+Under a Claude Code `env` table, in any letter case: `ANTHROPIC_BASE_URL`, `HTTP_PROXY`,
+`HTTPS_PROXY`, `ALL_PROXY` or `NODE_EXTRA_CA_CERTS` is `CFG-BASEURL` (block);
+`ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_API_KEY` is `CFG-TOKEN` (block, value redacted). A
+top-level `apiKeyHelper` (value redacted), or `NODE_OPTIONS` carrying a preload flag
+(`--require`, `-r`, `--import`, `--loader`, `--experimental-loader`), is `CFG-HELPER` (block).
+Other `NODE_OPTIONS` values are not reported. In a Codex
 config, `chatgpt_base_url` or any key ending in `base_url` whose host is not under `openai.com`
 is `CFG-BASEURL`; a localhost address counts too.
 
@@ -166,12 +175,18 @@ true, `approval_policy` set to `never`, or `sandbox_mode` set to its full-access
 
 ## Config checks: hooks, project servers, trust, parsing (CFG-HOOK, CFG-MCP-ALL, CFG-TRUST-DL, CFG-UNPARSEABLE)
 
-- `CFG-HOOK`: a `hooks` entry whose command does not resolve under `~/.claude/hooks/`, the
-  current repository, or this script's own path. Warn.
+- `CFG-HOOK`: a `hooks` entry none of whose path-like tokens resolves under `~/.claude/hooks/`,
+  the file's own repository (`$CLAUDE_PROJECT_DIR` and relative paths resolve there) or this
+  script's own path; a bare program name is not a location. Warn. Block when a path sits under
+  a folder the web can write to (Downloads, Desktop, temp), or when the program is a shell or an
+  interpreter given an inline-code flag.
 - `CFG-MCP-ALL`: `enableAllProjectMcpServers` set to true. Warn.
 - `CFG-TRUST-DL`: a `~/.claude.json` project entry with the trust dialog accepted for a folder
   under `~/Downloads`, `~/Desktop`, or the home folder itself. Warn.
-- `CFG-UNPARSEABLE`: the JSON or TOML does not parse. Only the parser's line and column are
+- `CFG-UNPARSEABLE`: the JSON or TOML does not parse. JSON is retried once as JSONC (comments
+  outside strings and trailing commas removed, VS Code's dialect for `mcp.json`): when that
+  parses, the checks run and this finding is info, naming the strict parser's position. A file
+  nested too deeply to parse is reported the same way. Only the parser's line and column are
   reported, never file content. Warn.
 
 ## Provenance (PROV-DL, PROV-IMPORT, PROV-SIZE)
