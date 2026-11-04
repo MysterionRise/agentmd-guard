@@ -473,6 +473,8 @@ class DeepNestingTests(ScannerTestCase):
                 self.assertEqual([f["rule"] for f in findings if f["rule"] != "CFG-UNPARSEABLE"], [])
                 for f in findings:
                     self.assertTrue(f["reason"].startswith("cannot parse config"), f)
+                if name == "deep_dict.json":  # valid JSON: the walk's own depth cap reports it on every Python
+                    self.assertIn("nesting too deep", findings[0]["reason"])
         self.assertEqual(self.exit_for("x.json", '{"a": 1}'), 0)
 
 

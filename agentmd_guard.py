@@ -853,6 +853,7 @@ def detect_provenance(doc: Doc, findings: list[Finding]) -> list[Finding]:
 # --- Detector 5: config checks (SPEC §3.2), shared by `state` and config-file scans -------
 
 BASEURL_ENV = ("ANTHROPIC_BASE_URL", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NODE_EXTRA_CA_CERTS")  # any case
+CFG_MAX_DEPTH = 64  # no agent config nests deeper; past it the walk's key paths grow quadratically
 TOKEN_ENV = ("ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY")
 SETTINGS_SOURCES = ("user_settings", "project_settings", "local_settings")
 
@@ -865,6 +866,8 @@ def _walk(obj):
         path, node = stack.pop()
         if path:
             yield path, node
+        if len(path) >= CFG_MAX_DEPTH:
+            raise RecursionError("nesting too deep")  # reported as CFG-UNPARSEABLE, like a parser's own limit
         children = node.items() if isinstance(node, dict) else enumerate(node) if isinstance(node, list) else ()
         stack.extend((path + (str(k),), v) for k, v in reversed(list(children)))
 
