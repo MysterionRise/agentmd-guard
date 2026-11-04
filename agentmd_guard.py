@@ -33,7 +33,7 @@ import time
 import tomllib
 import unicodedata
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"
 
 # --- Regex tables (SPEC §4): everything matched lives here; case-insensitive, linear, compiled once ---
 

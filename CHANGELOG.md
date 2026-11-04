@@ -6,6 +6,51 @@ Rule ids are named, never their trigger phrases: see `docs/rules.md` for those.
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-11-04
+
+The hardening patch from the review round of 2026-11-04, shipped before anything is
+announced. The false-BLOCK gate (`make corpus`, now 475 real agent files) stayed at
+BLOCK 0: 249 CLEAN / 226 WARN.
+
+### Fixed
+
+- The hook could be timed out by one slow file. A 2 MB file made of zero-width characters
+  took 16 s, a 459 KB project MCP config with 5,000 servers 35 s, a settings file with
+  20,000 hook entries over two minutes, and three 2 MB files of bare newlines pushed the
+  hook past its budget; with the fail-closed setting each turned every prompt into a
+  refusal, mostly with no message. Markdown structure is now found by whole-text passes,
+  code and URL spans are cached and searched by bisect, config line lookups use one index,
+  Unicode findings are capped per file at 1,000 with a `UNI-MANY` finding carrying the rest
+  (the verdict is unchanged or stricter), and the hook prints at most 20 rows. Every shape
+  has a performance test; each scans in under a second on the development machine (#46).
+- On Windows the hook decoded its stdin with the ANSI code page, so a working directory or
+  a prompt holding a character outside it crashed the hook and blocked every prompt. Stdin
+  is UTF-8 everywhere (#47).
+- A config nested too deeply to parse printed a traceback and exited 1; whitespace-only,
+  non-object or closed stdin tripped the hook's catch-all. Both are `CFG-UNPARSEABLE` or a
+  quiet exit 0 now (#48).
+- `SHA256SUMS` named the hooks file by its repository path, so a whole-file checksum failed
+  on a fresh download; it names the assets as uploaded, and `make release` marks the new
+  release as latest (#49).
+- The README's hook install example lacked `-I`; the "If every prompt is blocked" paragraph
+  names a slow file as the second cause; the checksum note says Linux (coreutils) (#49).
+- UTF-16 files with a byte-order mark were reported as binary; they are decoded (#49).
+- The JSON `path` was the escaped display string; it is the raw path a consumer can open,
+  and `state --json` does the same for its `checked` paths (#49).
+
+### Changed
+
+- Config checks are keyed on behaviour, not names: `CFG-MCP-SHELL` also fires for an
+  interpreter given inline code or a script in a folder the web can write to; `SIG-EXEC`
+  covers a download piped into an interpreter and process or command substitution; JSON
+  that only strict parsing rejects is retried as JSONC and still checked, with
+  `CFG-UNPARSEABLE` at info; the proxy and base-URL variables match in any letter case, with
+  the all-protocols proxy and extra-CA variables added and a Node preload option reported as
+  `CFG-HELPER`; `CFG-HOOK` blocks for a script in a web-writable folder or an inline-code
+  command, and a bare program name no longer counts as a trusted location (it passed every
+  hook whenever the scan ran inside a git repository) (#50).
+- The line count is a 2,000-line tripwire, not a budget (CLAUDE.md, SPEC §2).
+
 ## [0.2.0] - 2026-11-03
 
 The "trustworthy" milestone: a stranger can install the one file on any Python, read
