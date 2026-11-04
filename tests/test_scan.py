@@ -404,6 +404,19 @@ class StateTests(ScannerTestCase):
         self.assertTrue(data["checked"]["cwd"])
 
 
+class DeepNestingTests(ScannerTestCase):
+    """A config nested past the recursion limit is CFG-UNPARSEABLE, never a traceback: exit 1 would read
+    as WARN to a CI consumer, and the hook's catch-all would block every prompt."""
+
+    def test_deep_json_and_toml_are_unparseable_not_crashes(self):
+        for name, payload in (("deep.json", b"[" * 100_000), ("deep.toml", b"x = " + b"{a = " * 5000 + b"1" + b"}" * 5000 + b"\n")):
+            with self.subTest(name=name):
+                code, findings, data = self.scan_text(name, payload.decode("ascii"))
+                self.assertEqual(code, 1)
+                self.assertEqual([f["rule"] for f in findings], ["CFG-UNPARSEABLE"])
+                self.assertIn("nesting too deep", findings[0]["reason"])
+
+
 class LongLineTests(ScannerTestCase):
     """LINE-LONG marks truncated pattern matching, which only prose files get."""
 

@@ -21,20 +21,30 @@ BLOCK_TEXT = "# Notes\n\nabc‮def\n"  # a bidi override: UNI-BIDI, BLOCK
 
 
 class HookTests(unittest.TestCase):
-    def run_hook(self, event_name, agents_text):
+    def run_hook(self, event_name, agents_text, project_name="project", extra=None):
         with tempfile.TemporaryDirectory() as tmp:
             home = os.path.join(tmp, "home")
-            project = os.path.join(home, "project")
+            project = os.path.join(home, project_name)
             os.makedirs(project)
             with open(os.path.join(project, "AGENTS.md"), "w", encoding="utf-8", newline="") as fh:
                 fh.write(agents_text)
             # NO_PROV: the temp dir is a web-writable location, so PROV-DL would turn WARN into BLOCK.
             env = dict(os.environ, HOME=home, USERPROFILE=home, AGENTMD_GUARD_NO_PROV="1")
+            event = {"hook_event_name": event_name, "cwd": project, **(extra or {})}
             proc = subprocess.run(
                 [sys.executable, "-I", SCRIPT, "hook"],
-                input=json.dumps({"hook_event_name": event_name, "cwd": project}),
+                input=json.dumps(event, ensure_ascii=False),  # as Node's JSON.stringify sends it: raw UTF-8
                 env=env, capture_output=True, encoding="utf-8", errors="replace", timeout=30,
             )
+        return proc.returncode, proc.stdout, proc.stderr
+
+    def run_raw(self, stdin_text, close_stdin=False):
+        """The hook with arbitrary bytes on stdin (or a closed descriptor 0), under an empty HOME."""
+        with tempfile.TemporaryDirectory() as tmp:
+            env = dict(os.environ, HOME=tmp, USERPROFILE=tmp, AGENTMD_GUARD_NO_PROV="1")
+            kwargs = {"preexec_fn": lambda: os.close(0)} if close_stdin else {"input": stdin_text}
+            proc = subprocess.run([sys.executable, "-I", SCRIPT, "hook"], cwd=tmp, env=env, capture_output=True,
+                                  encoding="utf-8", errors="replace", timeout=30, **kwargs)
         return proc.returncode, proc.stdout, proc.stderr
 
     def test_session_start_shows_warn_once(self):
@@ -50,6 +60,28 @@ class HookTests(unittest.TestCase):
         code, out, err = self.run_hook("UserPromptSubmit", BLOCK_TEXT)
         self.assertEqual(code, 2, out)
         self.assertIn("UNI-BIDI", err)
+
+    def test_non_ascii_event_is_read_as_utf8_on_every_platform(self):
+        # Windows decodes stdin with the ANSI code page unless told otherwise; Ł is outside cp1252, so
+        # before the fix this crashed the hook (exit 2, every prompt blocked) on windows-latest only.
+        code, out, err = self.run_hook("SessionStart", WARN_TEXT, project_name="Łódź-projekt",
+                                       extra={"prompt": "Ünïcode Ł Á Ð 中 😀"})
+        self.assertEqual(code, 0, err)
+        self.assertIn("WARN", json.loads(out)["systemMessage"])
+
+    def test_degenerate_stdin_is_not_a_threat(self):
+        # Nothing that can ride on these inputs is a file to judge, so none of them may block a prompt.
+        for stdin in ("", "   \n", "null", "[]", '"x"', "5", "hello, not json"):
+            with self.subTest(stdin=stdin):
+                code, out, err = self.run_raw(stdin)
+                self.assertEqual((code, out), (0, ""), err)
+                self.assertNotIn("crashed", err)
+
+    @unittest.skipUnless(os.name == "posix", "closing descriptor 0 needs preexec_fn")
+    def test_closed_stdin_is_an_empty_event(self):
+        code, out, err = self.run_raw("", close_stdin=True)
+        self.assertEqual((code, out), (0, ""), err)
+        self.assertNotIn("crashed", err)
 
 
 class InstallTests(unittest.TestCase):

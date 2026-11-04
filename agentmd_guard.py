@@ -883,15 +883,19 @@ def check_config(path: str, text: str, doc: Doc) -> list[Finding]:
     """CFG-* rows, dispatched on content: stricter than SPEC, see §7."""
     try:
         data = tomllib.loads(text) if path.lower().endswith(".toml") else json.loads(text)
+        return _config_findings(data, doc)
     except json.JSONDecodeError as exc:
-        where = f"line {exc.lineno} col {exc.colno}"
+        problem = f"at line {exc.lineno} col {exc.colno}"
     except tomllib.TOMLDecodeError as exc:
         m = re.search(r"line (\d+), column (\d+)", str(exc))
-        where = f"line {m.group(1)} col {m.group(2)}" if m else "an unknown position"
-    else:
-        where = ""
-    if where:  # parse failures report the position only, never content
-        return [Finding("CFG-UNPARSEABLE", "warn", 0, 0, "(file)", f"cannot parse config at {where}", "")]
+        problem = f"at line {m.group(1)} col {m.group(2)}" if m else "at an unknown position"
+    except RecursionError:  # a planted 100 KB of "[" must not reach the hook's catch-all
+        problem = "(nesting too deep)"
+    # parse failures report the position only, never content
+    return [Finding("CFG-UNPARSEABLE", "warn", 0, 0, "(file)", f"cannot parse config {problem}", "")]
+
+
+def _config_findings(data, doc: Doc) -> list[Finding]:
     out: list[Finding] = []
     if not isinstance(data, dict):
         return out
@@ -1256,11 +1260,17 @@ def cmd_hook(args) -> int:
     if args.install or args.uninstall:
         return hook_install(remove=args.uninstall)
     try:
-        if sys.stdin.isatty():
+        if sys.stdin is not None and sys.stdin.isatty():
             print("agentmd-guard: hook expects a Claude Code event on stdin (or --install / --uninstall)",
                   file=sys.stderr)
             return 3
-        return run_hook(json.loads(sys.stdin.read() or "{}"))
+        raw = sys.stdin.read() if sys.stdin is not None else ""  # a closed descriptor 0 is an empty event
+        try:
+            event = json.loads(raw.strip() or "{}")
+        except json.JSONDecodeError:  # not an event at all: nothing to judge, so nothing to block
+            print("agentmd-guard: hook input is not JSON; ignored", file=sys.stderr)
+            return 0
+        return run_hook(event) if isinstance(event, dict) else 0
     except Exception as exc:  # catch-all: fail closed and say how to disable
         print(f"agentmd-guard crashed ({type(exc).__name__}); to disable: {sys.executable} -I "
               f"{os.path.realpath(__file__)} hook --uninstall", file=sys.stderr)
@@ -1436,7 +1446,7 @@ def build_parser() -> Parser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    for stream in (sys.stdout, sys.stderr):  # never raise on a cp1252 or LANG=C stream
+    for stream in (sys.stdin, sys.stdout, sys.stderr):  # never raise on a cp1252 or LANG=C stream; stdin carries the hook event
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     parser = build_parser()
