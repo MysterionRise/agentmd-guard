@@ -250,6 +250,7 @@ section names the rules; the trigger phrases and worked examples live in
 | `UNI-ZW` | zero-width characters (ZWSP, ZWNJ, ZWJ, word joiner, invisible operators, BOM not at offset 0); emoji ZWJ sequences and joiners inside Arabic, Indic and similar scripts are allowed | block for a run of 3 or more or inside code or a URL, else warn |
 | `UNI-BIDI` | bidirectional controls (embeddings, overrides, isolates, marks) | block |
 | `UNI-CTRL` | C0/C1 controls other than tab, LF and CR; U+2028, U+2029 | warn |
+| `UNI-MANY` | more than 1,000 Unicode findings in one file: the first 1,000 are listed, the rest are counted here (still classified, so the verdict is unchanged or stricter) | the worst of the unlisted runs |
 
 **Hidden comments, `HID-*`**
 

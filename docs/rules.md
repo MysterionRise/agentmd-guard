@@ -7,7 +7,7 @@ combination rule works per markdown section). `SPEC.md` and `tests/fixtures/` BL
 design. The README has the one-line summary of each rule; this file has the detail. Severities
 are `info`, `warn` and `block`; the verdict of a file is its worst finding.
 
-## Hidden Unicode (UNI-TAGS, UNI-VS, UNI-ZW, UNI-BIDI, UNI-CTRL)
+## Hidden Unicode (UNI-TAGS, UNI-VS, UNI-ZW, UNI-BIDI, UNI-CTRL, UNI-MANY)
 
 Every character of every file is checked, config files included. No literal examples here: a
 real invisible character in this file would be a finding.
@@ -28,6 +28,12 @@ real invisible character in this file would be a finding.
   U+2066 to U+2069, U+061C, U+200E, U+200F). Block, no exceptions.
 - `UNI-CTRL`: C0 controls other than tab, line feed and carriage return, U+007F, the C1 range
   U+0080 to U+009F, and the line and paragraph separators U+2028 and U+2029. Warn.
+- `UNI-MANY`: a file with more than 1,000 Unicode findings lists the first 1,000 and then one
+  `UNI-MANY` finding saying how many more runs there were. Those runs are still classified, so
+  the verdict is the same as if every one had been listed (or stricter: the exemptions above
+  are not applied past the cap). Severity is the worst of the unlisted runs. Without the cap a
+  2 MB file made of hidden characters took seconds to scan and printed half a gigabyte, which
+  is what a planted file would use to time out the hook.
 
 ## Hidden comments (HID-HTML, HID-HTML-LONG, HID-REF, HID-B64)
 

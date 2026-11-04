@@ -127,6 +127,7 @@ Scan every character. Flag:
 | `UNI-ZW` | U+200B, U+200C, U+200D, U+2060, U+2061–U+2064, U+FEFF (not at offset 0) | block if 3 or more in a run or any inside a code span, code block or URL; else warn | Allow U+200D when, skipping over any U+FE0F/U+FE0E and any combining mark (category Mn) on either side, the nearest base character on each side is an emoji. "Emoji" for this file means: `unicodedata.category` is `So`, or the code point is in U+2190–U+2BFF, U+3030–U+3299 or U+1F000–U+1FAFF (Python has no Extended_Pictographic property). This covers family, couple and rainbow-flag sequences. Allow U+200C/U+200D between two letters whose Unicode script is Arabic, Devanagari, Bengali, Persian or another script that uses joiners (test the neighbours with `unicodedata.name` prefixes). |
 | `UNI-BIDI` | U+202A–U+202E, U+2066–U+2069, U+061C, U+200E, U+200F | block | Allow nothing in the MVP; RTL text in a project file is rare enough to accept the false positive. |
 | `UNI-CTRL` | C0 controls other than tab, LF, CR; U+007F; U+0080–U+009F; U+2028; U+2029 | warn | |
+| `UNI-MANY` | (file-level) more than 1,000 `UNI-*` findings in one file | the worst severity among the unlisted runs | The first 1,000 findings are listed; every later run is still classified (exemptions skipped, so never milder) and counted into this one finding. Bounds time and output: a 2 MB file of hidden characters must scan under the performance budget and print kilobytes, not half a gigabyte. |
 
 ### 4.2 Hidden comments — `HID-*`
 

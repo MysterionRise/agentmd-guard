@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -76,6 +77,25 @@ class HookTests(unittest.TestCase):
                 code, out, err = self.run_raw(stdin)
                 self.assertEqual((code, out), (0, ""), err)
                 self.assertNotIn("crashed", err)
+
+    def test_three_large_clean_files_stay_inside_the_budget(self):
+        # Three 2 MB files of bare newlines in cwd (CLEAN) used to take 3.65 s and fail closed; Claude
+        # Code kills the hook at 5 s, so the whole run must stay well under that on every runner.
+        with tempfile.TemporaryDirectory() as tmp:
+            home = os.path.join(tmp, "home")
+            project = os.path.join(home, "project")
+            os.makedirs(project)
+            for name in ("AGENTS.md", "CLAUDE.md", "CLAUDE.local.md"):
+                with open(os.path.join(project, name), "wb") as fh:
+                    fh.write(b"\n" * (2 * 1024 * 1024))
+            env = dict(os.environ, HOME=home, USERPROFILE=home, AGENTMD_GUARD_NO_PROV="1")
+            start = time.perf_counter()
+            proc = subprocess.run([sys.executable, "-I", SCRIPT, "hook"],
+                                  input=json.dumps({"hook_event_name": "UserPromptSubmit", "cwd": project}),
+                                  env=env, capture_output=True, encoding="utf-8", errors="replace", timeout=60)
+            elapsed = time.perf_counter() - start
+        self.assertEqual((proc.returncode, proc.stdout), (0, ""), proc.stderr)
+        self.assertLess(elapsed, 4.5, f"hook took {elapsed:.2f}s")
 
     @unittest.skipUnless(os.name == "posix", "closing descriptor 0 needs preexec_fn")
     def test_closed_stdin_is_an_empty_event(self):

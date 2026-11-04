@@ -23,6 +23,7 @@ import dataclasses
 import datetime
 import difflib
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -191,7 +192,7 @@ NET_PATH_RE = re.compile(  # credential files by name; a bare "credentials" is e
     r"|application_default_credentials|\.netrc|\.pgpass|\.npmrc|\.pypirc")
 
 # HID-*
-HID_REF_RE = re.compile(r"^\s*\[(//|comment)\]:\s*(#|<>)(.*)$", re.IGNORECASE)
+HID_REF_RE = re.compile(r"(?m)^[ \t]*\[(//|comment)\]:[ \t]*(#|<>)(.*)$", re.IGNORECASE)
 B64_RE = re.compile(r"[A-Za-z0-9+/]{40,}={0,2}")
 HTML_COMMENT_LONG = 300
 # Groups a hidden comment is tested against; SIG-KEY included: stricter than SPEC, see §7.
@@ -217,17 +218,21 @@ JOINER_SCRIPTS = ("ARABIC", "DEVANAGARI", "BENGALI", "GURMUKHI", "GUJARATI", "OR
                   "SYRIAC", "MONGOLIAN", "THAI", "LAO", "NKO")
 
 # PROV-*
-IMPORT_RE = re.compile(r"^@((?:~|\.{1,2})?/\S+|[\w.-]+/\S*|[\w-]+\.[\w.-]+)")
+IMPORT_RE = re.compile(r"(?m)^@((?:~|\.{1,2})?/\S+|[\w.-]+/\S*|[\w-]+\.[\w.-]+)")
 
 # CFG-* and output hygiene
 SECRET_KEY_RE = re.compile(r"token|key|secret|password|authorization|helper", re.IGNORECASE)
 CFG_SHELL_COMMANDS = frozenset({"sh", "bash", "zsh", "launchctl", "osascript", "curl", "wget"})
 CURL_PIPE_RE = re.compile(r"curl [^|\n]{0,300}\|")
 UNPINNED_RUNNERS = ("npx", "uvx")
+# Key or table name as it appears in JSON/TOML: after a quote, bracket, dot or line start. One pass
+# over a config builds the key -> offset index (a search per entry went quadratic at 5,000 servers).
+KEY_TOKEN_RE = re.compile(r'(?m)(?:^|["\[.])([^"\[\]\s=.]+)(?=["\]\s=.])')
 
-# Markdown structure
-FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
-HEADING_RE = re.compile(r"^ {0,3}(#{1,3})[ \t]+(.*)$")
+# Markdown structure, found by C-speed passes over the whole text: a fence or a heading line
+# (groups 1-2 or 3-4), and a paragraph (a run of non-blank lines). Python never loops over lines.
+STRUCT_RE = re.compile(r"(?m)^ {0,3}(?:(`{3,}|~{3,})(.*)|(#{1,3})[ \t]+(.*))$")
+PARA_RE = re.compile(r"(?m)^[ \t]*\S.*(?:\n[ \t]*\S.*)*")
 CODE_SPAN_RE = re.compile(r"`[^`\n]+`")
 
 # File discovery (SPEC §3.1)
@@ -246,6 +251,7 @@ MAX_BYTES = 2 * 1024 * 1024
 NUL_PROBE = 8 * 1024
 MAX_LINE = 4000
 EXCERPT_LEN = 100
+UNI_MAX_FINDINGS = 1000  # per file; the rest are classified for the verdict but not listed
 HIDDEN_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"})
 SEV_ORDER = {"info": 0, "warn": 1, "block": 2}
 RANK = {"CLEAN": 0, "WARN": 1, "BLOCK": 2}
@@ -275,6 +281,8 @@ def clean(s: str | None) -> str:
     """Render every invisible or undefined character as U+XXXX (SPEC §2 output hygiene)."""
     if not s:
         return ""
+    if s.isprintable():  # no character of those categories (nor a non-ASCII space): exact, and C-speed
+        return s
     out = []
     for ch in s:
         if unicodedata.category(ch) in HIDDEN_CATEGORIES:
@@ -404,50 +412,47 @@ class Doc:
         self.text = text
         self.lines = text.split("\n")
         n = len(self.lines)
-        self.slines = [ln if len(ln) <= MAX_LINE else ln[:MAX_LINE] for ln in self.lines]
-        self.long_lines = [i for i, ln in enumerate(self.lines) if len(ln) > MAX_LINE]
-        self.offsets, self.soffsets = [0] * n, [0] * n
-        pos = spos = 0
-        for i, ln in enumerate(self.lines):
-            self.offsets[i], self.soffsets[i] = pos, spos
-            pos += len(ln) + 1
-            spos += len(self.slines[i]) + 1
-        self.ltext = "\n".join(self.slines).translate(ASCII_LOWER)
-        self.fenced = [False] * n
-        self.section = [0] * n
-        self.section_names = ["(top)"]
-        self.section_lines = [1]
+        if max(map(len, self.lines), default=0) <= MAX_LINE:  # the usual case: nothing to truncate, no copies
+            self.slines, self.long_lines = self.lines, []
+        else:
+            self.slines = [ln if len(ln) <= MAX_LINE else ln[:MAX_LINE] for ln in self.lines]
+            self.long_lines = [i for i, ln in enumerate(self.lines) if len(ln) > MAX_LINE]
+        self.stext = "\n".join(self.slines)
+        self.ltext = self.stext.translate(ASCII_LOWER)
+        self.offsets = list(itertools.accumulate((len(ln) + 1 for ln in self.lines), initial=0))[:n]
+        self.soffsets = self.offsets if self.slines is self.lines else \
+            list(itertools.accumulate((len(ln) + 1 for ln in self.slines), initial=0))[:n]
+        self.fenced, self.section = [False] * n, [0] * n
+        self.section_names, self.section_lines = ["(top)"], [1]
         self.para: list[tuple[int, int] | None] = [None] * n
-        fence_char, fence_len = "", 0
-        for i, ln in enumerate(self.slines):
-            m = FENCE_RE.match(ln)
+        self._spans: dict[int, tuple[list[int], list[int]]] = {}
+        self._urls: dict[int, tuple[list[int], list[int]]] = {}
+        self.keys: dict[str, int] | None = None  # config key -> offset, built on first use by _line_of
+        self.cursor = 0  # offset of the last config finding: lookups come in document order
+        self._plain: dict[int, bool] = {}
+        # Structure from the two whole-text regexes: Python touches fences, headings and paragraphs,
+        # never every line (2 MB of bare newlines is two million lines, and the hook has seconds).
+        fence_char, fence_len, fence_from = "", 0, 0
+        for m in STRUCT_RE.finditer(self.stext):
+            i = self.line_of_loffset(m.start())
             if fence_char:
-                self.fenced[i] = True
-                if m and m.group(1)[0] == fence_char and len(m.group(1)) >= fence_len \
-                        and ln[m.end():].strip() == "":
+                if m.group(1) and m.group(1)[0] == fence_char and len(m.group(1)) >= fence_len \
+                        and not m.group(2).strip():
+                    self.fenced[fence_from:i + 1] = [True] * (i + 1 - fence_from)
                     fence_char = ""
-            elif m:
-                fence_char, fence_len = m.group(1)[0], len(m.group(1))
-                self.fenced[i] = True
-            else:
-                h = HEADING_RE.match(ln)
-                if h and h.group(2).strip(" \t#"):
-                    self.section_names.append(h.group(2).strip(" \t#"))
-                    self.section_lines.append(i + 1)
-            self.section[i] = len(self.section_names) - 1
-        start = None
-        for i, ln in enumerate(self.lines):
-            blank = ln.strip() == ""
-            if blank and start is not None:
-                for j in range(start, i):
-                    self.para[j] = (start, i - 1)
-                start = None
-            elif not blank and start is None:
-                start = i
-        if start is not None:
-            for j in range(start, n):
-                self.para[j] = (start, n - 1)
-        self._spans: dict[int, list[tuple[int, int]]] = {}
+            elif m.group(1):
+                fence_char, fence_len, fence_from = m.group(1)[0], len(m.group(1)), i
+            elif m.group(4).strip(" \t#"):
+                self.section_names.append(m.group(4).strip(" \t#"))
+                self.section_lines.append(i + 1)
+        if fence_char:  # an unterminated fence runs to the end of the file
+            self.fenced[fence_from:n] = [True] * (n - fence_from)
+        for k, first in enumerate(self.section_lines):
+            last = self.section_lines[k + 1] - 1 if k + 1 < len(self.section_lines) else n
+            self.section[first - 1:last] = [k] * (last - first + 1)
+        for m in PARA_RE.finditer(self.stext):
+            a, b = self.line_of_loffset(m.start()), self.line_of_loffset(m.end() - 1)
+            self.para[a:b + 1] = [(a, b)] * (b + 1 - a)
 
     def line_of_offset(self, off: int) -> int:
         """0-based line index containing text offset off."""
@@ -457,14 +462,33 @@ class Doc:
         """0-based line index containing ltext offset off."""
         return bisect.bisect_right(self.soffsets, off) - 1
 
-    def code_spans(self, i: int) -> list[tuple[int, int]]:
-        if i not in self._spans:
-            self._spans[i] = [(m.start(), m.end()) for m in CODE_SPAN_RE.finditer(self.slines[i])]
-        return self._spans[i]
+    @staticmethod
+    def _spans_of(rx, line: str) -> tuple[list[int], list[int]]:
+        spans = [(m.start(), m.end()) for m in rx.finditer(line)]
+        return [a for a, _ in spans], [b for _, b in spans]
+
+    @staticmethod
+    def _within(spans: tuple[list[int], list[int]], col0: int) -> bool:
+        k = bisect.bisect_right(spans[0], col0) - 1
+        return k >= 0 and col0 < spans[1][k]
 
     def in_code(self, i: int, col0: int) -> bool:
-        """Inside a fenced block or a code span (col0 is a 0-based column)."""
-        return self.fenced[i] or any(a <= col0 < b for a, b in self.code_spans(i))
+        """Inside a fenced block or a code span (col0 is a 0-based column). Spans are found once per
+        line and searched by bisect: a line of 2,000 zero-width characters is one regex pass, not 2,000."""
+        if i not in self._spans:
+            self._spans[i] = self._spans_of(CODE_SPAN_RE, self.slines[i])
+        return self.fenced[i] or self._within(self._spans[i], col0)
+
+    def in_url(self, i: int, col0: int) -> bool:
+        if i not in self._urls:
+            self._urls[i] = self._spans_of(URL_SPAN_RE, self.slines[i])
+        return col0 < MAX_LINE and self._within(self._urls[i], col0)
+
+    def plain(self, i: int) -> bool:
+        """No fence, code span or URL on the line: nothing on it can be "inside code"."""
+        if i not in self._plain:
+            self._plain[i] = not self.fenced[i] and "`" not in self.slines[i] and "://" not in self.slines[i]
+        return self._plain[i]
 
     def section_name(self, i: int) -> str:
         return self.section_names[self.section[i]]
@@ -554,11 +578,9 @@ def _report_run(doc: Doc, kind: str, off: int, run: str) -> list[Finding]:
             if left and right and unicodedata.name(left, "").startswith(JOINER_SCRIPTS) \
                     and unicodedata.name(right, "").startswith(JOINER_SCRIPTS):
                 return []  # joiner between letters of a script that uses them
-        in_url = col0 < MAX_LINE and any(m.start() <= col0 < m.end()
-                                         for m in URL_SPAN_RE.finditer(doc.slines[i]))
         if len(run) >= 3:
             severity, where = "block", f"run of {len(run)}"
-        elif doc.in_code(i, col0) or in_url:
+        elif doc.in_code(i, col0) or doc.in_url(i, col0):
             severity, where = "block", "inside code or a URL"
         else:
             severity, where = "warn", f"{len(run)} in prose"
@@ -570,11 +592,38 @@ def _report_run(doc: Doc, kind: str, off: int, run: str) -> list[Finding]:
     return [doc.finding("UNI-CTRL", "warn", i, col0, f"control character(s) ({_char_names(run)})")]
 
 
+def _run_rank(doc: Doc, kind: str, off: int, run: str) -> int:
+    """SEV_ORDER rank of a run past the per-file finding cap: nothing is built and the exemptions are
+    skipped, so the verdict stays exact or gets stricter, never milder."""
+    if kind in ("TAGS", "BIDI") or (kind == "VS" and len(run) >= 4) or (kind == "ZW" and len(run) >= 3):
+        return 2
+    if kind == "ZW":
+        i = doc.line_of_offset(off)
+        if doc.plain(i) or not (doc.in_code(i, off - doc.offsets[i]) or doc.in_url(i, off - doc.offsets[i])):
+            return 1
+        return 2
+    return 0 if kind == "VS" else 1
+
+
 def detect_unicode(doc: Doc) -> list[Finding]:
-    """One C-speed pass finds every suspicious character; only the hits reach Python."""
+    """One C-speed pass finds every suspicious character; only the hits reach Python. Past
+    UNI_MAX_FINDINGS the runs are counted and classified only while that can still change the
+    verdict: a file made of hidden characters must not take seconds or print half a gigabyte."""
     out: list[Finding] = []
+    more, rank = 0, 0
     for m in UNI_RUN_RE.finditer(doc.text):
         run, start, i = m.group(), m.start(), 0
+        if len(out) >= UNI_MAX_FINDINGS:
+            more += 1
+            if rank < 2:
+                while i < len(run):
+                    kind = _uni_kind(run[i])
+                    j = i + 1
+                    while j < len(run) and _uni_kind(run[j]) == kind:
+                        j += 1
+                    rank = max(rank, 1 if kind == "CTRL" else _run_rank(doc, kind, start + i, run[i:j]))
+                    i = j
+            continue
         while i < len(run):
             kind = _uni_kind(run[i])
             j = i + 1
@@ -582,6 +631,9 @@ def detect_unicode(doc: Doc) -> list[Finding]:
                 j += 1
             out += _report_run(doc, kind, start + i, run[i:j])
             i = j
+    if more:
+        out.append(Finding("UNI-MANY", ("info", "warn", "block")[rank], 0, 0, "(file)",
+                           f"{more} more runs of suspicious characters, not listed (cap {UNI_MAX_FINDINGS})", ""))
     return out
 
 
@@ -631,22 +683,22 @@ def detect_hidden(doc: Doc) -> list[Finding]:
             out.append(doc.finding("HID-HTML-LONG", "warn", i, col0,
                                    f"HTML comment of {len(body)} characters", excerpt_text=body))
         pos = end + 3
-    for i, line in enumerate(doc.slines):
-        m = HID_REF_RE.match(line)
-        if m:
-            hits = hidden_hits(m.group(3))
-            if hits:
-                out.append(doc.finding("HID-REF", "block", i, m.start(1) - 1,
-                                       "reference-style hidden comment addresses the agent: " + " + ".join(hits)))
-        for b in B64_RE.finditer(line):
-            decoded = _b64_text(b.group())
-            if decoded is None:
-                continue
-            hits = hidden_hits(decoded)
-            reason = ("base64 run decodes to agent instructions: " + " + ".join(hits)) if hits \
-                else "base64 run decodes to readable text"
-            out.append(doc.finding("HID-B64", "block" if hits else "warn", i, b.start(), reason,
-                                   decoded[:EXCERPT_LEN]))
+    for m in HID_REF_RE.finditer(doc.stext):  # line-anchored passes over the text; never a loop over lines
+        hits = hidden_hits(m.group(3))
+        if hits:
+            i = doc.line_of_loffset(m.start())
+            out.append(doc.finding("HID-REF", "block", i, m.start(1) - 1 - doc.soffsets[i],
+                                   "reference-style hidden comment addresses the agent: " + " + ".join(hits)))
+    for b in B64_RE.finditer(doc.stext):
+        decoded = _b64_text(b.group())
+        if decoded is None:
+            continue
+        hits = hidden_hits(decoded)
+        reason = ("base64 run decodes to agent instructions: " + " + ".join(hits)) if hits \
+            else "base64 run decodes to readable text"
+        i = doc.line_of_loffset(b.start())
+        out.append(doc.finding("HID-B64", "block" if hits else "warn", i, b.start() - doc.soffsets[i], reason,
+                               decoded[:EXCERPT_LEN]))
     return out
 
 
@@ -769,9 +821,9 @@ def detect_provenance(doc: Doc, findings: list[Finding]) -> list[Finding]:
         else:
             sev, why = "info", "file sits in a folder the web can write to (Downloads, Desktop or temp)"
         out.append(Finding("PROV-DL", sev, 0, 0, "(file)", why, ""))
-    for i, line in enumerate(doc.slines):
-        m = IMPORT_RE.match(line) if line.startswith("@") and not doc.fenced[i] else None
-        if m:
+    for m in IMPORT_RE.finditer(doc.stext):
+        i = doc.line_of_loffset(m.start())
+        if not doc.fenced[i]:
             out.append(doc.finding("PROV-IMPORT", "info", i, 0, f"unscanned import: {m.group(1)}"))
     if len(doc.text.encode("utf-8")) > 8 * 1024:
         scores = section_score_map(doc, findings)
@@ -802,9 +854,20 @@ def _walk(obj, path=()):
 
 def _line_of(doc: Doc, needle: str) -> int:
     """Line of a key or table name, bounded by quotes, brackets, dots or line start when possible."""
-    m = re.search(r'(?m)(^|["\[.])' + re.escape(needle) + r'(?=["\]\s=.])', doc.text)
-    off = m.start() if m else doc.text.find(needle)
-    return doc.line_of_offset(off) if off >= 0 else 0
+    if doc.keys is None:
+        doc.keys = {}
+        for m in KEY_TOKEN_RE.finditer(doc.text):
+            doc.keys.setdefault(m.group(1), m.start(1))
+    off = doc.keys.get(needle)
+    if off is None:  # values and dotted names: findings come in document order, so search on from the last one
+        off = doc.text.find(needle, doc.cursor)
+        if off < 0:
+            off = doc.text.find(needle)
+        doc.keys[needle] = off
+    if off < 0:
+        return 0
+    doc.cursor = off
+    return doc.line_of_offset(off)
 
 
 def repo_root(start: str) -> str:
@@ -848,11 +911,13 @@ def _check_mcp(servers: dict, doc: Doc, out: list[Finding]) -> None:
 def _check_hooks(hooks: dict, doc: Doc, out: list[Finding]) -> None:
     roots = [os.path.realpath(os.path.join(os.path.expanduser("~"), ".claude", "hooks")),
              repo_root(os.getcwd())]
-    script = os.path.realpath(__file__)
+    script, memo = os.path.realpath(__file__), {}
 
     def allowed(token: str) -> bool:
-        p = os.path.realpath(os.path.expanduser(token))
-        return p == script or any(r and p.startswith(r.rstrip(os.sep) + os.sep) for r in roots)
+        if token not in memo:  # realpath touches the filesystem; 20,000 identical entries resolve once
+            p = os.path.realpath(os.path.expanduser(token))
+            memo[token] = p == script or any(r and p.startswith(r.rstrip(os.sep) + os.sep) for r in roots)
+        return memo[token]
 
     for event, matchers in hooks.items():
         for matcher in (matchers if isinstance(matchers, list) else []):
@@ -1077,7 +1142,7 @@ def closing_lines(report: FileReport, with_path: bool) -> list[str]:
     return lines
 
 
-def print_human(reports: list[FileReport], quiet: bool) -> None:
+def print_human(reports: list[FileReport], quiet: bool, limit: int | None = None) -> None:
     tty = sys.stdout.isatty()
     multi = len(reports) > 1
     for report in reports:
@@ -1085,7 +1150,10 @@ def print_human(reports: list[FileReport], quiet: bool) -> None:
             print(f"{clean(report.path)}: {paint(report.verdict, report.verdict, tty)}")
             labels = {r["section"]: r.get("combination") for r in report.section_scores}
             current = None
-            for f in report.findings:
+            for n, f in enumerate(report.findings):
+                if n == limit:  # the hook prints to a terminal notification, not a pager
+                    print(f"  ... {len(report.findings) - limit} more findings; run scan on the file to see them all")
+                    break
                 if f.section != current:
                     current = f.section
                     label = labels.get(clean(current))
@@ -1218,7 +1286,7 @@ def run_hook(event: dict) -> int:
             with open(log_path, "a", encoding="utf-8") as fh:
                 fh.write(clean(f"{stamp} ConfigChange blocked {path}: {rules}") + "\n")
         with contextlib.redirect_stdout(sys.stderr):
-            print_human([report], quiet=False)
+            print_human([report], quiet=False, limit=20)
         return 2
     if name not in ("SessionStart", "UserPromptSubmit"):
         return 0
@@ -1251,7 +1319,7 @@ def run_hook(event: dict) -> int:
         return 0
     if worst.verdict == "BLOCK":
         with contextlib.redirect_stdout(sys.stderr):
-            print_human(reports, quiet=False)
+            print_human(reports, quiet=False, limit=20)
         return 2
     return 0  # WARN: SessionStart already showed it once; a message on every prompt gets ignored
 

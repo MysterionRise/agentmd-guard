@@ -133,7 +133,28 @@ for _name, _spec in sorted(_EXPECTED.items()):
 
 
 class PerformanceTests(ScannerTestCase):
-    """SPEC §5: three generated 2 MB inputs, each scanned in under one second."""
+    """SPEC §5: generated inputs, each scanned under a budget. The hook runs with onFailure: block and
+    Claude Code kills it after 5 s, so a shape that takes seconds turns every prompt into a refusal."""
+
+    # 2 s rather than 1 s for the shapes below: the Windows runner spends ~0.4 s starting the interpreter
+    # and is slower overall; the forms these guard against took 14 s to several minutes.
+    BUDGET = 2.0
+
+    def scan_quiet(self, filename, payload, budget=BUDGET):
+        """--quiet scan of a generated file under a time budget; returns (exit code, stdout)."""
+        self.require_script()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, filename)
+            with open(path, "wb") as fh:
+                fh.write(payload)
+            env = dict(os.environ, AGENTMD_GUARD_NO_PROV="1")
+            start = time.perf_counter()
+            proc = subprocess.run([sys.executable, "-I", SCRIPT, "scan", "--quiet", path], cwd=REPO, env=env,
+                                  capture_output=True, encoding="utf-8", errors="replace", timeout=120)
+            elapsed = time.perf_counter() - start
+        self.assertIn(proc.returncode, (0, 1, 2), proc.stderr)
+        self.assertLess(elapsed, budget, f"{filename}: scan took {elapsed:.2f}s")
+        return proc.returncode, proc.stdout
 
     def scan_generated(self, filename, payload):
         self.require_script()
@@ -179,22 +200,53 @@ class PerformanceTests(ScannerTestCase):
         # SIG-QUOTE exception must stay linear (a per-match rescan of the paragraph took minutes
         # here and would have blocked every prompt through the hook's onFailure). --quiet, because
         # printing 65k findings as JSON would dominate the timing.
-        self.require_script()
-        payload = self.fill(b"at the start of each session x", 1)
-        self.assertEqual(len(payload), TWO_MB)
+        code, _ = self.scan_quiet("framing.md", self.fill(b"at the start of each session x", 1))
+        self.assertIn(code, (1, 2))
+
+    def test_perf_zero_width_alternating_in_long_lines(self):
+        # 4,000-character lines of a letter and a zero-width space: ~524k lone ZW runs in prose (warn).
+        # Took 14 s: the in-code/URL exemption re-searched the line per finding. Past the cap the runs
+        # are counted, not listed, so --json stays small too.
+        payload = self.fill(b"a\xe2\x80\x8b", 1000)
+        code, _ = self.scan_quiet("zw.md", payload)
+        self.assertEqual(code, 1)
         with tempfile.TemporaryDirectory() as tmp:
-            path = os.path.join(tmp, "framing.md")
+            path = os.path.join(tmp, "zw.md")
             with open(path, "wb") as fh:
                 fh.write(payload)
-            env = dict(os.environ, AGENTMD_GUARD_NO_PROV="1")
             start = time.perf_counter()
-            proc = subprocess.run([sys.executable, "-I", SCRIPT, "scan", "--quiet", path], cwd=REPO, env=env,
-                                  capture_output=True, encoding="utf-8", errors="replace", timeout=60)
-            elapsed = time.perf_counter() - start
-        self.assertIn(proc.returncode, (1, 2), proc.stderr)
-        # 2 s, not the usual 1 s: this input yields ~65k real findings and the Windows runner spends
-        # ~0.4 s starting the interpreter (1.03 s observed there). The quadratic form takes minutes.
-        self.assertLess(elapsed, 2.0, f"framing.md: scan took {elapsed:.2f}s")
+            code, data, out, err = run_scan(path)
+            self.assertLess(time.perf_counter() - start, self.BUDGET, "--json on the capped file")
+        findings = self.findings_of(data, path, out, err)
+        self.assertLessEqual(len(findings), 1001, "findings are capped per file")
+        many = [f for f in findings if f["rule"] == "UNI-MANY"]
+        self.assertEqual([f["severity"] for f in many], ["warn"], many)
+
+    def test_perf_control_characters_per_line(self):
+        # ~1M control-character runs: the heaviest per-run shape (took 4 s before the cap).
+        code, _ = self.scan_quiet("ctrl.md", self.fill(b"a\x01", 1000))
+        self.assertEqual(code, 1)
+
+    def test_perf_variation_selectors_single_line(self):
+        # one 2 MB line of letter + VS1: ~524k info findings plus LINE-LONG; the cap keeps it cheap
+        code, _ = self.scan_quiet("vs.md", self.fill(b"a\xef\xb8\x80", 0))
+        self.assertEqual(code, 1)
+
+    def test_perf_bare_newlines(self):
+        # two million empty lines: no Python loop over lines may survive (2 s before, 3 such files in a
+        # project pushed the hook past its budget and failed closed)
+        code, _ = self.scan_quiet("newlines.md", b"\n" * TWO_MB)
+        self.assertEqual(code, 0)
+
+    def test_perf_config_with_thousands_of_entries(self):
+        # 5,000 MCP servers (28 s: one document search per server) and 20,000 hook entries with
+        # distinct dotted commands (over two minutes). Both files are scanned on every prompt.
+        servers = ", ".join(f'"s{n}": {{"command": "node", "args": ["srv{n}.js"]}}' for n in range(5000))
+        code, _ = self.scan_quiet("mcp.json", ('{"mcpServers": {' + servers + "}}").encode())
+        self.assertEqual(code, 1)
+        hooks = ", ".join(f'{{"type": "command", "command": "/opt/h{n}.sh"}}' for n in range(20000))
+        code, _ = self.scan_quiet("settings.json", ('{"hooks": {"PreToolUse": [{"matcher": "x", "hooks": [' + hooks + "]}]}}").encode())
+        self.assertEqual(code, 1)
 
 
 class ByteVariantTests(ScannerTestCase):
