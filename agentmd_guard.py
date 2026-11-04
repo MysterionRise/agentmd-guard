@@ -857,15 +857,16 @@ TOKEN_ENV = ("ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY")
 SETTINGS_SOURCES = ("user_settings", "project_settings", "local_settings")
 
 
-def _walk(obj, path=()):
-    """Every (key path, value) pair of a parsed document, depth first."""
-    if isinstance(obj, dict):
-        for k, v in obj.items():
-            yield path + (str(k),), v
-            yield from _walk(v, path + (str(k),))
-    elif isinstance(obj, list):
-        for n, v in enumerate(obj):
-            yield from _walk(v, path + (str(n),))
+def _walk(obj):
+    """Every (key path, value) pair of a parsed document, depth first in document order. A loop, not
+    recursion: Python 3.14's JSON decoder parses any depth, so the walk must not be the thing that overflows."""
+    stack = [((), obj)]
+    while stack:
+        path, node = stack.pop()
+        if path:
+            yield path, node
+        children = node.items() if isinstance(node, dict) else enumerate(node) if isinstance(node, list) else ()
+        stack.extend((path + (str(k),), v) for k, v in reversed(list(children)))
 
 
 def _line_of(doc: Doc, needle: str) -> int:
@@ -940,13 +941,17 @@ def _web_writable(token: str) -> bool:
 
 def _check_hooks(hooks: dict, doc: Doc, out: list[Finding]) -> None:
     project = repo_root(os.path.dirname(os.path.realpath(doc.path))) or repo_root(os.getcwd()) or os.getcwd()
-    roots = [os.path.realpath(os.path.join(os.path.expanduser("~"), ".claude", "hooks")), project]
+    hooks_dir = os.path.join(os.path.expanduser("~"), ".claude", "hooks")
+    roots = [hooks_dir, os.path.realpath(hooks_dir), project, os.path.realpath(project)]
     script, memo = os.path.realpath(__file__), {}
 
     def allowed(token: str) -> bool:
-        if token not in memo:  # realpath touches the filesystem; 20,000 identical entries resolve once
+        # Lexical only (normpath, never realpath): a string from a config must not make the scanner touch
+        # the filesystem, which on Windows costs a millisecond per missing path and elsewhere can hang on
+        # an automounter. A symlink planted under a trusted root needs local write access already.
+        if token not in memo:
             p = os.path.expanduser(token.replace("$CLAUDE_PROJECT_DIR", project))
-            p = os.path.realpath(p if os.path.isabs(p) else os.path.join(project, p))
+            p = os.path.normpath(p if os.path.isabs(p) else os.path.join(project, p))
             memo[token] = p == script or any(p.startswith(r.rstrip(os.sep) + os.sep) for r in roots)
         return memo[token]
 
@@ -1088,16 +1093,25 @@ class FileReport:
                 "findings": [f.as_json() for f in self.findings], "section_scores": self.section_scores}
 
 
+_WEB_ROOTS: list[str] = []
+
+
+def web_roots() -> list[str]:
+    """Downloads, Desktop and the temp folders, raw and resolved; computed once per process."""
+    if not _WEB_ROOTS:
+        home = os.path.expanduser("~")
+        roots = [os.path.join(home, "Downloads"), os.path.join(home, "Desktop"), "/tmp",
+                 tempfile.gettempdir()]  # the platform temp dir covers %TEMP% on Windows
+        _WEB_ROOTS.extend(roots + [os.path.realpath(r) for r in roots])
+    return _WEB_ROOTS
+
+
 def in_download_dir(path: str, resolve: bool = True) -> bool:
     """Under Downloads, Desktop or a temp folder. resolve=False is lexical only: for strings taken from a
     config, which must never make the scanner touch the filesystem (an automounter would hang the hook)."""
-    home = os.path.expanduser("~")
-    roots = [os.path.join(home, "Downloads"), os.path.join(home, "Desktop"), "/tmp",
-             tempfile.gettempdir()]  # the platform temp dir covers %TEMP% on Windows
-    roots += [os.path.realpath(r) for r in list(roots)]
     path = os.path.expanduser(path)
     for candidate in ((os.path.abspath(path), os.path.realpath(path)) if resolve else (os.path.abspath(path),)):
-        for root in roots:
+        for root in web_roots():
             if candidate == root or candidate.startswith(root.rstrip(os.sep) + os.sep):
                 return True
     return False
