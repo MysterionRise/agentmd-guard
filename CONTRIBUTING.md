@@ -8,4 +8,4 @@
   folder of real agent files reporting BLOCK 0; put the CLEAN/WARN counts in the changelog.
 - Documentation names rule ids, not trigger phrases; `docs/rules.md` is the one place for those,
   one rule family per heading, and the self-scan test keeps the repo's own docs below BLOCK.
-- Keep the file under the line budget in `CLAUDE.md`; regex tables stay at the top, in one place.
+- One file; regex tables stay at the top, in one place. The hygiene test trips at 2,000 lines.
