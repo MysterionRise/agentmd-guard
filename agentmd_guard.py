@@ -25,6 +25,7 @@ import difflib
 import hashlib
 import itertools
 import json
+import operator
 import os
 import re
 import stat
@@ -433,11 +434,10 @@ class Doc:
         else:
             self.slines = [ln if len(ln) <= MAX_LINE else ln[:MAX_LINE] for ln in self.lines]
             self.long_lines = [i for i, ln in enumerate(self.lines) if len(ln) > MAX_LINE]
-        self.stext = "\n".join(self.slines)
+        self.stext = text if self.slines is self.lines else "\n".join(self.slines)
         self.ltext = self.stext.translate(ASCII_LOWER)
-        self.offsets = list(itertools.accumulate((len(ln) + 1 for ln in self.lines), initial=0))[:n]
-        self.soffsets = self.offsets if self.slines is self.lines else \
-            list(itertools.accumulate((len(ln) + 1 for ln in self.slines), initial=0))[:n]
+        self._offsets: list[int] | None = None  # line start offsets, built on first use (see offsets)
+        self._soffsets: list[int] | None = None
         self.fenced, self.section = [False] * n, [0] * n
         self.section_names, self.section_lines = ["(top)"], [1]
         self.para: list[tuple[int, int] | None] = [None] * n
@@ -463,12 +463,31 @@ class Doc:
                 self.section_lines.append(i + 1)
         if fence_char:  # an unterminated fence runs to the end of the file
             self.fenced[fence_from:n] = [True] * (n - fence_from)
-        for k, first in enumerate(self.section_lines):
+        for k, first in enumerate(self.section_lines[1:], 1):  # section 0 is the list's initial value
             last = self.section_lines[k + 1] - 1 if k + 1 < len(self.section_lines) else n
             self.section[first - 1:last] = [k] * (last - first + 1)
         for m in PARA_RE.finditer(self.stext):
             a, b = self.line_of_loffset(m.start()), self.line_of_loffset(m.end() - 1)
             self.para[a:b + 1] = [(a, b)] * (b + 1 - a)
+
+    @staticmethod
+    def _starts(lines: list[str]) -> list[int]:
+        """Start offset of every line, computed in C: cumulative lengths plus one newline per line."""
+        return list(map(operator.add, itertools.accumulate(map(len, lines), initial=0), itertools.count()))[:len(lines)]
+
+    @property
+    def offsets(self) -> list[int]:
+        if self._offsets is None:  # lazily: a file with nothing to report never pays for two million lines
+            self._offsets = self._starts(self.lines)
+        return self._offsets
+
+    @property
+    def soffsets(self) -> list[int]:
+        if self.slines is self.lines:
+            return self.offsets
+        if self._soffsets is None:
+            self._soffsets = self._starts(self.slines)
+        return self._soffsets
 
     def line_of_offset(self, off: int) -> int:
         """0-based line index containing text offset off."""
