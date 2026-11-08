@@ -1246,14 +1246,15 @@ def apply_allowlist(report: FileReport, allow: Allowlist) -> None:
             f.severity, f.accepted, f.reason = "info", True, f.reason + " (accepted)"
 
 
-def accept_entries(report: FileReport) -> list[dict]:
-    """The allowlist entries that would accept every warn-level CFG finding of a WARN config report."""
+def accept_entries(report: FileReport) -> tuple[list[dict], int]:
+    """Allowlist entries for the warn-level CFG findings of a WARN config report: the first ACCEPT_SHOWN as
+    dicts, and the total. One realpath call, not one per finding (Windows: about a millisecond each)."""
     if report.kind != "config" or report.sha256 is None or report.verdict != "WARN":
-        return []
-    today = datetime.date.today().isoformat()
-    return [{"path": os.path.realpath(report.path), "sha256": report.sha256, "rule": f.rule, "line": f.line,
-             "scanner": __version__, "added": today}
-            for f in report.findings if f.severity == "warn" and f.rule.startswith("CFG-")]
+        return [], 0
+    hits = [f for f in report.findings if f.severity == "warn" and f.rule.startswith("CFG-")]
+    real, today = os.path.realpath(report.path), datetime.date.today().isoformat()
+    return [{"path": real, "sha256": report.sha256, "rule": f.rule, "line": f.line, "scanner": __version__,
+             "added": today} for f in hits[:ACCEPT_SHOWN]], len(hits)
 
 
 def scan_file(path: str, allow: Allowlist | None = None, no_prov: bool = False) -> FileReport:
@@ -1373,11 +1374,11 @@ def closing_lines(report: FileReport, with_path: bool) -> list[str]:
                      "or it arrived by download.")
     else:
         lines.append("next: read the flagged lines before starting an agent here.")
-    entries = accept_entries(report)
+    entries, total = accept_entries(report)
     if entries:  # the scanner never writes the allowlist; it prints what the user may paste
-        more = f" +{len(entries) - ACCEPT_SHOWN} more" if len(entries) > ACCEPT_SHOWN else ""
+        more = f" +{total - ACCEPT_SHOWN} more" if total > ACCEPT_SHOWN else ""
         lines.append(f"accept: if every entry above is yours, paste into {clean(allowlist_path())}: "
-                     f"{json.dumps(entries[:ACCEPT_SHOWN], ensure_ascii=True)}{more}")
+                     f"{json.dumps(entries, ensure_ascii=True)}{more}")
     return lines
 
 

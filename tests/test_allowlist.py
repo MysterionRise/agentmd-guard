@@ -15,6 +15,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)  # -I leaves the script directory off sys.path
@@ -152,6 +153,19 @@ class AllowlistTests(unittest.TestCase):
         guard.apply_allowlist(rep, {(os.path.realpath("/p/AGENTS.md"), "a" * 64): {("SIG-EXEC", 1)}})
         self.assertEqual(rep.verdict, "WARN")
         self.assertFalse([ln for ln in guard.closing_lines(rep, False) if ln.startswith("accept:")])
+
+    def test_accept_line_resolves_the_path_once_for_thousands_of_findings(self):
+        # Windows realpath costs about a millisecond; one call per finding put a 5,000-server config over
+        # the 2 s budget in CI. The line shows 20 entries and counts the rest.
+        findings = [guard.Finding("CFG-MCP", "warn", i + 1, 0, "(top)", f"MCP server registered: s{i}", "")
+                    for i in range(5000)]
+        rep = guard.FileReport(self.settings, "config", findings, [], {}, 0.0, "a" * 64)
+        with mock.patch("os.path.realpath", wraps=os.path.realpath) as real:
+            lines = guard.closing_lines(rep, False)
+        self.assertLessEqual(real.call_count, 1)
+        accept = next(ln for ln in lines if ln.startswith("accept:"))
+        self.assertTrue(accept.endswith(" +4980 more"), accept[-40:])
+        self.assertEqual(len(json.loads(accept[accept.index("["):accept.rindex("]") + 1])), 20)
 
     def test_hook_line_and_verdict_line_count_accepted(self):
         two = b'{"mcpServers": {"srv": {"command": "/x/srv"},\n "other": {"command": "/x/other"}}}\n'
