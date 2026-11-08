@@ -6,6 +6,17 @@ Rule ids are named, never their trigger phrases: see `docs/rules.md` for those.
 
 ## [Unreleased]
 
+### Added
+
+- A way to accept a finding that is yours. A WARN in a config file ends with an `accept:` line
+  holding JSON entries bound to the file's path, the SHA-256 of its bytes, one rule id and one
+  line; paste them into `~/.config/agentmd-guard/allow.json` and the next scan reports them as
+  `info` marked `(accepted)`, the verdict line says `N accepted`, and the SessionStart hook goes
+  quiet. Only warn-level `CFG-*` findings can be accepted, the file is read only when you own it
+  and nobody else can write it, and the scanner never writes it. `--json` gains `files[].sha256`,
+  `findings[].accepted` and `summary.accepted`. The hook now ignores `AGENTMD_GUARD_NO_PROV`:
+  an environment variable a project's settings can set is not a safe switch for a hook (#37).
+
 ### Changed
 
 - The SessionStart hook line says what it found. It read `agentmd-guard: WARN, 2 issue(s) in

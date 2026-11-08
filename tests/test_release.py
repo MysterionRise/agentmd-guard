@@ -47,7 +47,7 @@ class VersionTests(unittest.TestCase):
 
 
 class SchemaTests(unittest.TestCase):
-    FINDING_KEYS = {"rule", "severity", "line", "col", "section", "reason", "excerpt", "decoded"}
+    FINDING_KEYS = {"rule", "severity", "line", "col", "section", "reason", "excerpt", "decoded", "accepted"}
 
     def test_json_schema_pin(self):
         proc = run("scan", "--json", FIXTURE)
@@ -56,11 +56,11 @@ class SchemaTests(unittest.TestCase):
         self.assertEqual(set(data), {"version", "scanned_at", "files", "summary"})
         self.assertEqual(data["version"], pyproject_version())
         self.assertRegex(data["scanned_at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
-        self.assertEqual(set(data["summary"]), {"verdict", "block", "warn", "info"})
+        self.assertEqual(set(data["summary"]), {"verdict", "block", "warn", "info", "accepted"})
         self.assertIn(data["summary"]["verdict"], ("CLEAN", "WARN", "BLOCK"))
         self.assertEqual(len(data["files"]), 1)
         for f in data["files"]:
-            self.assertEqual(set(f), {"path", "verdict", "provenance", "findings", "section_scores"})
+            self.assertEqual(set(f), {"path", "verdict", "sha256", "provenance", "findings", "section_scores"})
             self.assertEqual(set(f["provenance"]), {"in_downloads", "quarantine", "git_untracked"})
             for x in f["findings"]:
                 self.assertEqual(set(x), self.FINDING_KEYS)

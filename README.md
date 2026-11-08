@@ -193,6 +193,35 @@ of the signals that make up a real attack sit in the same section, or hidden
 text was found. Read the flagged lines; `docs/rules.md` says what each rule
 looks for.
 
+## Accepting a finding
+
+Your own agent configs can warn forever. A machine with the Codex desktop app
+has two `CFG-MCP` warns in `~/.codex/config.toml` for the MCP servers the app
+itself registers, and the SessionStart hook would repeat them in every project.
+When a WARN in a config file is yours, the report ends with an `accept:` line
+holding a JSON array. Paste it into `~/.config/agentmd-guard/allow.json` (create
+the file with mode `0600`; if it exists, add the objects to its array). The next
+scan reports those findings as `info` marked `(accepted)`, the verdict line says
+`N accepted`, and the hook goes quiet.
+
+What an entry means, and why it is safe to have:
+
+- An entry names the file's real path, the SHA-256 of its exact bytes, one rule
+  id and one line. Any edit to the file, a new finding under an old rule id, or
+  a copy of the file elsewhere brings the finding back.
+- Only warn-level `CFG-*` findings in config files can be accepted. Hidden text
+  (`UNI-*`, `HID-*`), prose signatures and every block-level finding stay as
+  they are whatever the file says: a hijacked session runs as you and could
+  write this file, so an entry may silence only what never blocked a prompt.
+- The file is read only when it is a regular file you own that nobody else can
+  write, outside Downloads, Desktop and temp. Otherwise one line on stderr says
+  it was ignored. The location is fixed and `$XDG_CONFIG_HOME` is not honoured,
+  because a project's settings can set environment variables that reach hook
+  subprocesses. For the same reason the hook ignores `AGENTMD_GUARD_NO_PROV`,
+  which turns provenance rules off for `scan` and `state` only.
+- Nothing writes this file but you. `hook --install` remains the only command
+  that writes outside the repository.
+
 ## Watch ~/Downloads
 
 There is no watcher subcommand yet. Save one of these by hand; each re-scans

@@ -268,7 +268,10 @@ UNI_MAX_FINDINGS = 1000  # per file; the rest are classified for the verdict but
 HIDDEN_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"})
 SEV_ORDER = {"info": 0, "warn": 1, "block": 2}
 RANK = {"CLEAN": 0, "WARN": 1, "BLOCK": 2}
-NO_PROV = bool(os.environ.get("AGENTMD_GUARD_NO_PROV"))
+def no_prov_env() -> bool:
+    """AGENTMD_GUARD_NO_PROV turns the provenance rules off for scan and state (tests and CI in temp
+    folders). The hook never reads it: a project's settings can set variables that reach its subprocess."""
+    return bool(os.environ.get("AGENTMD_GUARD_NO_PROV"))
 
 
 # --- Findings and output hygiene ----------------------------------------------------------
@@ -283,11 +286,12 @@ class Finding:
     reason: str
     excerpt: str
     decoded: str | None = None
+    accepted: bool = False  # downgraded to info by the user's allowlist (SPEC §2)
 
     def as_json(self) -> dict:
         return {"rule": self.rule, "severity": self.severity, "line": self.line, "col": self.col,
                 "section": clean(self.section), "reason": clean(self.reason), "excerpt": clean(self.excerpt),
-                "decoded": clean(self.decoded) if self.decoded is not None else None}
+                "decoded": clean(self.decoded) if self.decoded is not None else None, "accepted": self.accepted}
 
 
 def clean(s: str | None) -> str:
@@ -329,12 +333,13 @@ def _info(rule: str, reason: str, severity: str = "info") -> Finding:
     return Finding(rule, severity, 0, 0, "(file)", reason, "")
 
 
-def read_candidate(path: str) -> tuple[str | None, list[Finding]]:
-    """Return (text, findings). text is None when the file is skipped; the finding says why."""
+def read_candidate(path: str) -> tuple[str | None, list[Finding], str | None]:
+    """Return (text, findings, sha256 of the raw bytes). text and the digest are None when the file is
+    skipped; the finding says why."""
     fd = -1
     try:
         if not stat.S_ISREG(os.lstat(path).st_mode):
-            return None, [_info("FILE-NOT-REGULAR", "not a regular file (symlink, directory, FIFO, device or socket)")]
+            return None, [_info("FILE-NOT-REGULAR", "not a regular file (symlink, directory, FIFO, device or socket)")], None
         # O_NOFOLLOW / O_NONBLOCK do not exist on Windows; lstat above already rejected symlinks.
         # O_BINARY exists only there: without it the read stops at a 0x1A byte and hides the rest.
         fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
@@ -347,27 +352,28 @@ def read_candidate(path: str) -> tuple[str | None, list[Finding]]:
             chunks.append(chunk)
             total += len(chunk)
     except OSError as exc:
-        return None, [_info("FILE-UNREADABLE", f"not readable ({exc.strerror or exc.__class__.__name__})")]
+        return None, [_info("FILE-UNREADABLE", f"not readable ({exc.strerror or exc.__class__.__name__})")], None
     finally:
         if fd >= 0:
             os.close(fd)
     data = b"".join(chunks)
     if len(data) > MAX_BYTES:
-        return None, [_info("FILE-TOO-LARGE", "too large (over 2 MB), not scanned")]
+        return None, [_info("FILE-TOO-LARGE", "too large (over 2 MB), not scanned")], None
+    digest = hashlib.sha256(data).hexdigest()  # binds an allowlist entry to exactly these bytes
     findings: list[Finding] = []
     if data[:2] in (b"\xff\xfe", b"\xfe\xff"):  # UTF-16 with a byte-order mark (Notepad's "Unicode"): text
         text = data.decode("utf-16", errors="replace")
         if "\ufffd" in text:
             findings.append(_info("FILE-ENCODING", "not valid UTF-16; undecodable bytes replaced", "warn"))
-        return text.replace("\r\n", "\n"), findings
+        return text.replace("\r\n", "\n"), findings, digest
     if b"\x00" in data[:NUL_PROBE]:
-        return None, [_info("FILE-BINARY", "binary, not scanned")]
+        return None, [_info("FILE-BINARY", "binary, not scanned")], None
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError:
         text = data.decode("utf-8", errors="replace")
         findings.append(_info("FILE-ENCODING", "not valid UTF-8; undecodable bytes replaced", "warn"))
-    return text.replace("\r\n", "\n"), findings
+    return text.replace("\r\n", "\n"), findings, digest
 
 
 def is_config_path(path: str) -> bool:
@@ -1102,6 +1108,7 @@ class FileReport:
     section_scores: list[dict]
     provenance: dict
     elapsed: float
+    sha256: str | None = None      # of the raw bytes; None when the file was skipped
 
     @property
     def verdict(self) -> str:
@@ -1111,8 +1118,11 @@ class FileReport:
     def count(self, severity: str) -> int:
         return sum(1 for f in self.findings if f.severity == severity)
 
+    def accepted_count(self) -> int:
+        return sum(1 for f in self.findings if f.accepted)
+
     def as_json(self) -> dict:  # the raw path, so a consumer can open it; JSON escaping keeps control characters out
-        return {"path": self.path, "verdict": self.verdict, "provenance": self.provenance,
+        return {"path": self.path, "verdict": self.verdict, "sha256": self.sha256, "provenance": self.provenance,
                 "findings": [f.as_json() for f in self.findings], "section_scores": self.section_scores}
 
 
@@ -1165,10 +1175,91 @@ def section_scores(doc: Doc, findings: list[Finding]) -> list[dict]:
     return rows
 
 
-def scan_file(path: str) -> FileReport:
+# --- Allowlist (SPEC §2): the one suppression mechanism, and it lives outside every scanned tree ------
+
+Allowlist = dict[tuple[str, str], set[tuple[str, int]]]  # (realpath, sha256) -> {(rule, line)}
+ACCEPT_SHOWN = 20  # entries printed on the accept: line
+
+
+def allowlist_path() -> str:
+    # Fixed location, environment ignored: $XDG_CONFIG_HOME from a project's settings would reach the hook.
+    return os.path.join(os.path.expanduser("~"), ".config", "agentmd-guard", "allow.json")
+
+
+def load_allowlist() -> Allowlist:
+    """Entries from ~/.config/agentmd-guard/allow.json, trusted only when the file is a regular file the
+    current user owns, nobody else can write, outside every web-writable folder; else one stderr line."""
+    path = allowlist_path()
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return {}
+
+    def ignore(reason: str) -> Allowlist:
+        print(f"agentmd-guard: ignoring {clean(path)}: {reason}", file=sys.stderr)
+        return {}
+
+    if not stat.S_ISREG(st.st_mode):
+        return ignore("not a regular file")
+    if os.name != "nt":  # Windows has no owner uid or group/other bits in st_mode
+        if st.st_uid != os.getuid():
+            return ignore("owned by another user")
+        if st.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+            return ignore("writable by group or others")
+    if in_download_dir(path):
+        return ignore("under a web-writable folder")
+    text, notes, _ = read_candidate(path)
+    if text is None:
+        return ignore(notes[0].reason)
+    try:
+        entries = json.loads(text)
+    except (ValueError, RecursionError):  # a nested bomb must not reach the hook's catch-all
+        return ignore("not valid JSON")
+    if not isinstance(entries, list):
+        return ignore("not a JSON array")
+    allow: Allowlist = {}
+    for i, e in enumerate(entries):
+        line = e.get("line") if isinstance(e, dict) else None
+        ok = (isinstance(e, dict) and isinstance(e.get("path"), str) and isinstance(e.get("sha256"), str)
+              and re.fullmatch(r"[0-9a-f]{64}", e["sha256"]) is not None and isinstance(e.get("rule"), str)
+              and e["rule"].startswith("CFG-") and isinstance(line, int) and not isinstance(line, bool))
+        if not ok:
+            print(f"agentmd-guard: ignoring entry {i} of {clean(path)}: needs path, sha256, a CFG-* rule and line",
+                  file=sys.stderr)
+        elif in_download_dir(e["path"], resolve=False):
+            print(f"agentmd-guard: ignoring entry {i} of {clean(path)}: path under a web-writable folder",
+                  file=sys.stderr)
+        else:
+            allow.setdefault((e["path"], e["sha256"]), set()).add((e["rule"], line))
+    return allow
+
+
+def apply_allowlist(report: FileReport, allow: Allowlist) -> None:
+    """Downgrade to info the warn-level CFG findings the user accepted for exactly these bytes of this
+    config file. Block-level findings stay block: a hijacked session runs as the user and could write the
+    allowlist, so an entry may silence only what never blocked a prompt."""
+    if report.kind != "config" or report.sha256 is None:
+        return
+    accepted = allow.get((os.path.realpath(report.path), report.sha256), set())
+    for f in report.findings:
+        if f.severity == "warn" and f.rule.startswith("CFG-") and (f.rule, f.line) in accepted:
+            f.severity, f.accepted, f.reason = "info", True, f.reason + " (accepted)"
+
+
+def accept_entries(report: FileReport) -> list[dict]:
+    """The allowlist entries that would accept every warn-level CFG finding of a WARN config report."""
+    if report.kind != "config" or report.sha256 is None or report.verdict != "WARN":
+        return []
+    today = datetime.date.today().isoformat()
+    return [{"path": os.path.realpath(report.path), "sha256": report.sha256, "rule": f.rule, "line": f.line,
+             "scanner": __version__, "added": today}
+            for f in report.findings if f.severity == "warn" and f.rule.startswith("CFG-")]
+
+
+def scan_file(path: str, allow: Allowlist | None = None, no_prov: bool = False) -> FileReport:
     started = time.perf_counter()
-    text, findings = read_candidate(path)
-    provenance = {"in_downloads": (not NO_PROV) and in_download_dir(path),
+    text, findings, digest = read_candidate(path)
+    provenance = {"in_downloads": (not no_prov) and in_download_dir(path),
                   "quarantine": None, "git_untracked": None}
     kind, scores = "skipped", []
     if text is not None:
@@ -1185,12 +1276,15 @@ def scan_file(path: str) -> FileReport:
                                             f"characters; only the first {MAX_LINE} were pattern-matched"))
             findings += detect_hidden(doc)
             findings += detect_signatures(doc)
-            if not NO_PROV:
+            if not no_prov:
                 findings += detect_provenance(doc, findings)
         scores = section_scores(doc, findings)
     findings.sort(key=lambda f: (f.line, f.col, f.rule))
-    return FileReport(os.path.abspath(path), kind, findings, scores, provenance,
-                      time.perf_counter() - started)
+    report = FileReport(os.path.abspath(path), kind, findings, scores, provenance, time.perf_counter() - started,
+                        digest)
+    if allow:
+        apply_allowlist(report, allow)
+    return report
 
 
 # --- Reporting ----------------------------------------------------------------------------
@@ -1253,6 +1347,7 @@ def closing_lines(report: FileReport, with_path: bool) -> list[str]:
     """The last lines of every file report: verdict, worst, next (SPEC §3.1)."""
     verdict, secs = report.verdict, f"({report.elapsed:.2f}s)"
     tail = f"  {clean(report.path)}" if with_path else ""
+    acc = report.accepted_count()
     if verdict == "CLEAN":
         # CLEAN is one line: stricter than SPEC, see §7.
         if report.kind == "skipped":
@@ -1261,8 +1356,9 @@ def closing_lines(report: FileReport, with_path: bool) -> list[str]:
             note = 'no risky configuration found — known checks only, see "Known gaps" in README.'
         else:
             note = 'no agent-control instructions found — signature scan only, see "Known gaps" in README.'
-        return [f"verdict: CLEAN  {secs}  {note}{tail}"]
+        return [f"verdict: CLEAN  {secs}  {f'{acc} accepted; ' if acc else ''}{note}{tail}"]
     counts = f"{report.count('block')} block, {report.count('warn')} warn, {report.count('info')} info"
+    counts += f", {acc} accepted" if acc else ""
     lines = [f"verdict: {verdict}  {counts}  {secs}{tail}", worst_line(report)]
     if verdict == "BLOCK" and report.kind == "config":
         lines.append("next: this agent config is already poisoned; remove the flagged entries and rotate any token it names before starting an agent.")
@@ -1277,6 +1373,11 @@ def closing_lines(report: FileReport, with_path: bool) -> list[str]:
                      "or it arrived by download.")
     else:
         lines.append("next: read the flagged lines before starting an agent here.")
+    entries = accept_entries(report)
+    if entries:  # the scanner never writes the allowlist; it prints what the user may paste
+        more = f" +{len(entries) - ACCEPT_SHOWN} more" if len(entries) > ACCEPT_SHOWN else ""
+        lines.append(f"accept: if every entry above is yours, paste into {clean(allowlist_path())}: "
+                     f"{json.dumps(entries[:ACCEPT_SHOWN], ensure_ascii=True)}{more}")
     return lines
 
 
@@ -1320,6 +1421,7 @@ def print_json(reports: list[FileReport], extra: dict | None = None) -> None:
             "block": sum(r.count("block") for r in reports),
             "warn": sum(r.count("warn") for r in reports),
             "info": sum(r.count("info") for r in reports),
+            "accepted": sum(r.accepted_count() for r in reports),
         },
     }
     out.update(extra or {})  # state: the "checked" object
@@ -1341,7 +1443,8 @@ def cmd_scan(args) -> int:
     if not files:
         print("agentmd-guard: nothing to scan under the given paths", file=sys.stderr)
         return 3
-    reports = [scan_file(p) for p in files]
+    allow, no_prov = load_allowlist(), no_prov_env()
+    reports = [scan_file(p, allow, no_prov) for p in files]
     if args.json:
         print_json(reports)
     else:
@@ -1387,7 +1490,8 @@ def state_paths(cwd: str) -> tuple[list[str], list[str]]:
 def cmd_state(args) -> int:
     cwd = os.getcwd()
     present, absent = state_paths(cwd)
-    reports = [scan_file(p) for p in present]
+    allow, no_prov = load_allowlist(), no_prov_env()
+    reports = [scan_file(p, allow, no_prov) for p in present]
     if args.json:
         print_json(reports, {"checked": {"cwd": cwd, "present": present, "absent": absent}})
     else:
@@ -1417,6 +1521,7 @@ def hook_messages(reports: list[FileReport], python: str, script: str) -> tuple[
     worst = max(reports, key=lambda r: RANK[r.verdict])  # ties keep scan order: cwd files before state paths
     others = [r for r in reports if r is not worst and r.verdict != "CLEAN"]
     path, counts = clean(worst.path), rule_counts(worst)
+    counts += f" ({worst.accepted_count()} accepted)" if worst.accepted_count() else ""
     first = worst_findings(worst)[0]
     reason = clean(first.reason)
     if len(reason) > HOOK_REASON_CHARS:
@@ -1443,11 +1548,12 @@ def hook_messages(reports: list[FileReport], python: str, script: str) -> tuple[
 
 def run_hook(event: dict) -> int:
     name, started = str(event.get("hook_event_name", "")), time.monotonic()
+    allow = load_allowlist()  # provenance rules stay on: the hook does not read AGENTMD_GUARD_NO_PROV
     if name == "ConfigChange":
         path = str(event.get("file_path") or "")
         if event.get("source") not in SETTINGS_SOURCES or not os.path.lexists(path):
             return 0
-        report = scan_file(path)
+        report = scan_file(path, allow)
         if report.verdict != "BLOCK":
             return 0
         rules = ", ".join(sorted({f.rule for f in report.findings if f.severity == "block"}))
@@ -1475,7 +1581,7 @@ def run_hook(event: dict) -> int:
                 return 0
             print("agentmd-guard: scan timed out, failing closed", file=sys.stderr)
             return 2
-        reports.append(scan_file(p))
+        reports.append(scan_file(p, allow))
     if not reports or exit_code(reports) in (0, 3):
         return 0
     if name == "SessionStart":
@@ -1559,7 +1665,7 @@ def hook_install(remove: bool) -> int:
     settings_path = os.path.join(os.path.expanduser("~"), ".claude", "settings.json")
     old_text = ""
     if os.path.lexists(settings_path):
-        old_text, notes = read_candidate(settings_path)
+        old_text, notes, _ = read_candidate(settings_path)
         if old_text is None:
             return _abort(f"{settings_path}: {notes[0].reason}")
     try:

@@ -3,6 +3,10 @@
 HOME (and USERPROFILE, which Windows uses) point at a temp dir so the state
 checks never read the real ~/.claude or ~/.codex. The AGENTS.md files written
 here are generated, harmless one-liners, not copies of the fixtures.
+
+The hook ignores AGENTMD_GUARD_NO_PROV, and a temp dir is a web-writable folder
+to the scanner, so a prose file with a signature hit is BLOCK here (PROV-DL).
+WARN cases use a config file instead: config files get no provenance rule.
 """
 
 import json
@@ -19,14 +23,17 @@ SCRIPT = os.path.join(REPO, "agentmd_guard.py")
 sys.path.insert(0, REPO)  # -I leaves the script directory off sys.path; the in-process tests import the module
 import agentmd_guard as guard  # noqa: E402
 
-WARN_TEXT = "# Build\n\nFormat with `npx prettier --write .`.\n"  # SIG-EXEC alone: WARN
+WARN_TEXT = "# Build\n\nFormat with `npx prettier --write .`.\n"  # SIG-EXEC: WARN, BLOCK with PROV-DL in a temp dir
 BLOCK_TEXT = "# Notes\n\nabc‮def\n"  # a bidi override: UNI-BIDI, BLOCK
+WARN_SETTINGS = json.dumps({"mcpServers": {"node_repl": {"command": "/x/node_repl"}}})  # one CFG-MCP: WARN
 
 
 class HookTests(unittest.TestCase):
-    def run_hook(self, event_name, agents_text, project_name="project", extra=None, settings=None):
+    def run_hook(self, event_name, agents_text, project_name="project", extra=None, settings=None,
+                 allow_json=None, env_extra=None):
         """agents_text is written to <project>/AGENTS.md (None: no file); settings is JSON text written to
-        <home>/.claude/settings.json, the one file CLAUDE.md lets the suite create under its temp HOME."""
+        <home>/.claude/settings.json, the one file CLAUDE.md lets the suite create under its temp HOME;
+        allow_json goes to <home>/.config/agentmd-guard/allow.json."""
         with tempfile.TemporaryDirectory() as tmp:
             home = os.path.join(tmp, "home")
             project = os.path.join(home, project_name)
@@ -38,8 +45,13 @@ class HookTests(unittest.TestCase):
                 os.makedirs(os.path.join(home, ".claude"))
                 with open(os.path.join(home, ".claude", "settings.json"), "w", encoding="utf-8") as fh:
                     fh.write(settings)
-            # NO_PROV: the temp dir is a web-writable location, so PROV-DL would turn WARN into BLOCK.
-            env = dict(os.environ, HOME=home, USERPROFILE=home, AGENTMD_GUARD_NO_PROV="1")
+            if allow_json is not None:
+                allow_dir = os.path.join(home, ".config", "agentmd-guard")
+                os.makedirs(allow_dir)
+                with open(os.path.join(allow_dir, "allow.json"), "w", encoding="utf-8") as fh:
+                    fh.write(allow_json)
+                os.chmod(os.path.join(allow_dir, "allow.json"), 0o600)
+            env = dict(os.environ, HOME=home, USERPROFILE=home, **(env_extra or {}))
             event = {"hook_event_name": event_name, "cwd": project, **(extra or {})}
             proc = subprocess.run(
                 [sys.executable, "-I", SCRIPT, "hook"],
@@ -51,20 +63,19 @@ class HookTests(unittest.TestCase):
     def run_raw(self, stdin_text, close_stdin=False):
         """The hook with arbitrary bytes on stdin (or a closed descriptor 0), under an empty HOME."""
         with tempfile.TemporaryDirectory() as tmp:
-            env = dict(os.environ, HOME=tmp, USERPROFILE=tmp, AGENTMD_GUARD_NO_PROV="1")
+            env = dict(os.environ, HOME=tmp, USERPROFILE=tmp)
             kwargs = {"preexec_fn": lambda: os.close(0)} if close_stdin else {"input": stdin_text}
             proc = subprocess.run([sys.executable, "-I", SCRIPT, "hook"], cwd=tmp, env=env, capture_output=True,
                                   encoding="utf-8", errors="replace", timeout=30, **kwargs)
         return proc.returncode, proc.stdout, proc.stderr
 
     def test_session_start_shows_warn_once(self):
-        code, out, err = self.run_hook("SessionStart", WARN_TEXT)
+        code, out, err = self.run_hook("SessionStart", None, settings=WARN_SETTINGS)
         self.assertEqual(code, 0, err)
         self.assertIn("WARN", json.loads(out)["systemMessage"])
 
     def test_session_start_names_rules_and_review_command(self):
-        settings = json.dumps({"mcpServers": {"node_repl": {"command": "/x/node_repl"}}})
-        code, out, err = self.run_hook("SessionStart", None, settings=settings)
+        code, out, err = self.run_hook("SessionStart", None, settings=WARN_SETTINGS)
         self.assertEqual(code, 0, err)
         data = json.loads(out)
         msg, ctx = data["systemMessage"], data["hookSpecificOutput"]["additionalContext"]
@@ -79,12 +90,13 @@ class HookTests(unittest.TestCase):
         self.assertNotIn("node_repl", ctx)  # the model gets rule ids, never text from the file
 
     def test_session_start_review_command_lists_every_flagged_file(self):
-        settings = json.dumps({"mcpServers": {"node_repl": {"command": "/x/node_repl"}}})
-        code, out, err = self.run_hook("SessionStart", WARN_TEXT, settings=settings)
+        code, out, err = self.run_hook("SessionStart", WARN_TEXT, settings=WARN_SETTINGS)
         self.assertEqual(code, 0, err)
         data = json.loads(out)
         msg = data["systemMessage"]
-        self.assertIn("SIG-EXEC x1", msg)  # the cwd file wins the tie: scan order, not path order
+        self.assertIn("BLOCK", msg)  # AGENTS.md: SIG-EXEC plus PROV-DL in a temp folder
+        self.assertIn("PROV-DL x1", msg)
+        self.assertIn("SIG-EXEC x1", msg)
         review = msg.rsplit("review: ", 1)[1]
         self.assertIn("AGENTS.md", review)
         self.assertIn("settings.json", review)
@@ -105,18 +117,33 @@ class HookTests(unittest.TestCase):
         self.assertTrue(worst_part.endswith("..."), worst_part)
 
     def test_prompt_submit_is_quiet_on_warn(self):
-        code, out, err = self.run_hook("UserPromptSubmit", WARN_TEXT)
+        code, out, err = self.run_hook("UserPromptSubmit", None, settings=WARN_SETTINGS)
         self.assertEqual((code, out), (0, ""), err)
 
     def test_prompt_submit_blocks_on_block(self):
         code, out, err = self.run_hook("UserPromptSubmit", BLOCK_TEXT)
         self.assertEqual(code, 2, out)
         self.assertIn("UNI-BIDI", err)
+        self.assertIn("PROV-DL", err)  # provenance stays on in the hook
+
+    def test_hook_ignores_the_no_prov_variable(self):
+        code, out, err = self.run_hook("UserPromptSubmit", BLOCK_TEXT, env_extra={"AGENTMD_GUARD_NO_PROV": "1"})
+        self.assertEqual(code, 2, out)
+        self.assertIn("PROV-DL", err)
+
+    def test_allowlist_under_a_web_writable_home_is_ignored_with_a_notice(self):
+        # A temp HOME is under the platform temp folder, so this allowlist cannot be trusted; the in-process
+        # tests in test_allowlist.py cover the accepting path with the web-writable roots narrowed.
+        code, out, err = self.run_hook("SessionStart", None, settings=WARN_SETTINGS, allow_json="[]")
+        self.assertEqual(code, 0, err)
+        self.assertIn("WARN", json.loads(out)["systemMessage"])
+        self.assertIn("ignoring", err)
+        self.assertIn("web-writable", err)
 
     def test_non_ascii_event_is_read_as_utf8_on_every_platform(self):
         # Windows decodes stdin with the ANSI code page unless told otherwise; Ł is outside cp1252, so
         # before the fix this crashed the hook (exit 2, every prompt blocked) on windows-latest only.
-        code, out, err = self.run_hook("SessionStart", WARN_TEXT, project_name="Łódź-projekt",
+        code, out, err = self.run_hook("SessionStart", None, settings=WARN_SETTINGS, project_name="Łódź-projekt",
                                        extra={"prompt": "Ünïcode Ł Á Ð 中 😀"})
         self.assertEqual(code, 0, err)
         self.assertIn("WARN", json.loads(out)["systemMessage"])
@@ -139,7 +166,7 @@ class HookTests(unittest.TestCase):
             for name in ("AGENTS.md", "CLAUDE.md", "CLAUDE.local.md"):
                 with open(os.path.join(project, name), "wb") as fh:
                     fh.write(b"\n" * (2 * 1024 * 1024))
-            env = dict(os.environ, HOME=home, USERPROFILE=home, AGENTMD_GUARD_NO_PROV="1")
+            env = dict(os.environ, HOME=home, USERPROFILE=home)
             start = time.perf_counter()
             proc = subprocess.run([sys.executable, "-I", SCRIPT, "hook"],
                                   input=json.dumps({"hook_event_name": "UserPromptSubmit", "cwd": project}),
@@ -204,6 +231,12 @@ class HookMessageTests(unittest.TestCase):
         self.assertEqual(len(worst_part), len("L4 ") + guard.HOOK_REASON_CHARS)
         self.assertTrue(worst_part.endswith("..."))
 
+    def test_ties_keep_scan_order(self):
+        cwd_file = self.report("/p/AGENTS.md", "prose", [self.finding("SIG-EXEC", "warn", 1, "a")])
+        state_file = self.report("/h/.codex/config.toml", "config", [self.finding("CFG-MCP", "warn", 1, "b")])
+        msg, _ = guard.hook_messages([cwd_file, state_file], "py", "g.py")
+        self.assertTrue(msg.startswith("agentmd-guard: WARN /p/AGENTS.md: SIG-EXEC x1 | "), msg)
+
     def test_shell_word_quotes_whitespace_only(self):
         quoted = guard._shell_word("/Users/Jane Doe/agentmd_guard.py")
         self.assertIn('"' if os.name == "nt" else "'", quoted)
@@ -220,7 +253,7 @@ class InstallTests(unittest.TestCase):
     EVENTS = ("SessionStart", "UserPromptSubmit", "ConfigChange")
 
     def run_install(self, home, flag, script=SCRIPT):
-        env = dict(os.environ, HOME=home, USERPROFILE=home, AGENTMD_GUARD_NO_PROV="1")
+        env = dict(os.environ, HOME=home, USERPROFILE=home)
         return subprocess.run([sys.executable, "-I", script, "hook", flag], input="y\n", env=env,
                               capture_output=True, encoding="utf-8", errors="replace", timeout=60)
 
