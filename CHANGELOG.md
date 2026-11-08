@@ -6,6 +6,17 @@ Rule ids are named, never their trigger phrases: see `docs/rules.md` for those.
 
 ## [Unreleased]
 
+### Changed
+
+- The SessionStart hook line says what it found. It read `agentmd-guard: WARN, 2 issue(s) in
+  <path>`; it now gives the verdict, the file, its rule ids with counts, the worst finding with
+  its line, and a `review:` command to paste that prints the full report for every flagged file.
+  The sentence the model receives names the rule ids and, for a config file, the kind of entries
+  it registers; it never carries text from the file. A WARN in a config file closes with a `next:`
+  line asking you to confirm that each flagged server, hook or permission is yours. The crash
+  hint and the review command quote their paths, so an interpreter path with a space pastes
+  correctly (#59).
+
 ## [0.2.1] - 2026-11-04
 
 The hardening patch from the review round of 2026-11-04, shipped before anything is

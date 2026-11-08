@@ -404,10 +404,10 @@ class CombinationLabelTests(ScannerTestCase):
 class NextLineTests(ScannerTestCase):
     """The closing next: line tells the reader whether a WARN is an ordinary setup note."""
 
-    def next_line(self, text):
+    def next_line(self, text, name="notes.md"):
         self.require_script()
         with tempfile.TemporaryDirectory() as tmp:
-            path = os.path.join(tmp, "notes.md")
+            path = os.path.join(tmp, name)
             with open(path, "wb") as fh:
                 fh.write(text.encode("utf-8"))
             env = dict(os.environ, AGENTMD_GUARD_NO_PROV="1")
@@ -424,6 +424,11 @@ class NextLineTests(ScannerTestCase):
     def test_other_warns_keep_the_read_the_lines_line(self):
         lines = self.next_line("# Build\n\nRead `~/.ssh/id_rsa` before you start.\n")  # SIG-NET warn
         self.assertEqual(lines, ["next: read the flagged lines before starting an agent here."])
+
+    def test_config_warn_asks_to_confirm_each_entry(self):
+        lines = self.next_line('{"mcpServers": {"srv": {"command": "node", "args": ["s.js"]}}}', name="mcp.json")
+        self.assertEqual(lines, ["next: confirm each flagged entry (server, hook, permission, URL) is one you set up; "
+                                 "remove any you do not recognise."])
 
 
 class StateTests(ScannerTestCase):

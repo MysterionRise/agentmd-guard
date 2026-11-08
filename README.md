@@ -116,9 +116,33 @@ What the hooks do:
 
 | Event | Behaviour |
 |---|---|
-| `SessionStart` | scans `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md`, `.claude/settings*.json` and `.mcp.json` in the working directory and every ancestor up to `$HOME`, plus the `state` checks; on WARN or BLOCK adds a system message and context for the model; always exits 0 |
+| `SessionStart` | scans `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md`, `.claude/settings*.json` and `.mcp.json` in the working directory and every ancestor up to `$HOME`, plus the `state` checks; on WARN or BLOCK prints one line for you (verdict, rule ids, the worst finding, a `review:` command to paste) and a rule-level sentence for the model; always exits 0. See "Reading the SessionStart line" below |
 | `UserPromptSubmit` | same scan on every prompt (no cache); BLOCK exits 2 and shows the findings, which stops the prompt; WARN prints nothing, since SessionStart already warned once |
 | `ConfigChange` | runs the config checks on the changed user, project or local settings file; a block-level finding exits 2, which keeps the change out of the running session. The file on disk is already modified by then: restore it from `settings.json.bak-*` or re-edit it |
+
+**Reading the SessionStart line.** Claude Code shows it as `SessionStart:startup
+says: ...`; the rest is one line in up to four parts separated by `|`:
+
+```
+agentmd-guard: WARN /Users/me/.codex/config.toml: CFG-MCP x2 | L134 MCP server registered: node_repl: /Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node_repl | review: /usr/bin/python3 -I /opt/agentmd_guard.py scan /Users/me/.codex/config.toml
+```
+
+1. the verdict, the worst file (when verdicts tie, files in the working
+   directory and its parents come before the `state` paths) and its rule ids
+   with counts; `docs/rules.md` explains every id;
+2. the worst finding: `L<line>` and the scanner's reason, cut at 160 characters;
+3. on BLOCK only, a reminder that `UserPromptSubmit` refuses every prompt until
+   the file is moved or fixed;
+4. `review:` a command to paste that prints the full report for every flagged
+   file.
+
+Text quoted from the file gets the same hygiene as all other output (control
+and invisible characters appear as `U+XXXX`). The model receives a different,
+shorter sentence: path, verdict, rule ids with counts, and advice not to change
+agent configuration; never any text from the file. The example above is what a
+machine with the Codex desktop app shows: its bundled MCP servers register
+themselves in `~/.codex/config.toml`, and every registered MCP server is a
+`CFG-MCP` warn.
 
 Two things to know:
 
