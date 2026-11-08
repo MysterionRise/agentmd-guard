@@ -17,6 +17,9 @@ Rule ids are named, never their trigger phrases: see `docs/rules.md` for those.
   `findings[].accepted` and `summary.accepted`. The hook now ignores `AGENTMD_GUARD_NO_PROV`:
   an environment variable a project's settings can set is not a safe switch for a hook (#37).
 
+  Neither change touches detection. The false-BLOCK gate (`make corpus` on 469 real agent files;
+  the corpus has changed since 0.2.1) reads 246 CLEAN / 223 WARN / 0 BLOCK.
+
 ### Changed
 
 - The SessionStart hook line says what it found. It read `agentmd-guard: WARN, 2 issue(s) in
