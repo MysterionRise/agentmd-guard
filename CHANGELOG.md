@@ -89,6 +89,12 @@ Found by the review and red-team round of 2026-11-10 (five testers, one new test
   inside a list item, a secrecy phrase wrapped across a line, the bypass flag whose own text
   reads as a negation, and a `worst:` line that named the wrong section when a title held a
   hidden character (#72).
+- Hook line and allowlist. A config that does not parse can no longer be accepted: accepting
+  its one "cannot parse" warn made a file that was never checked CLEAN. Text from a file can no
+  longer forge a second `review:` part in the SessionStart line, the interpreter and script
+  paths are cleaned like every other printed string, a Windows path holding `&` is quoted in
+  the commands to paste, and an unwritable `agentmd-guard.log` no longer loses the ConfigChange
+  report (#73).
 
 ## [0.2.1] - 2026-11-04
 

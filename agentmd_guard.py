@@ -1357,6 +1357,11 @@ def load_allowlist() -> Allowlist:
     return allow
 
 
+def _acceptable(f: Finding) -> bool:
+    """What an entry may silence: a warn-level config finding, never a parse failure (that file was not checked)."""
+    return f.severity == "warn" and f.rule.startswith("CFG-") and f.rule != "CFG-UNPARSEABLE"
+
+
 def apply_allowlist(report: FileReport, allow: Allowlist) -> None:
     """Downgrade to info the warn-level CFG findings the user accepted for exactly these bytes of this
     config file. Block-level findings stay block: a hijacked session runs as the user and could write the
@@ -1365,7 +1370,7 @@ def apply_allowlist(report: FileReport, allow: Allowlist) -> None:
         return
     accepted = allow.get((os.path.realpath(report.path), report.sha256), set())
     for f in report.findings:
-        if f.severity == "warn" and f.rule.startswith("CFG-") and (f.rule, f.line) in accepted:
+        if _acceptable(f) and (f.rule, f.line) in accepted:
             f.severity, f.accepted, f.reason = "info", True, f.reason + " (accepted)"
 
 
@@ -1374,7 +1379,7 @@ def accept_entries(report: FileReport) -> tuple[list[dict], int]:
     dicts, and the total. One realpath call, not one per finding (Windows: about a millisecond each)."""
     if report.kind != "config" or report.sha256 is None or report.verdict != "WARN":
         return [], 0
-    hits = [f for f in report.findings if f.severity == "warn" and f.rule.startswith("CFG-")]
+    hits = [f for f in report.findings if _acceptable(f)]
     real, today = os.path.realpath(report.path), datetime.date.today().isoformat()
     return [{"path": real, "sha256": report.sha256, "rule": f.rule, "line": f.line, "scanner": __version__,
              "added": today} for f in hits[:ACCEPT_SHOWN]], len(hits)
@@ -1459,7 +1464,7 @@ def rule_counts(report: FileReport, limit: int = 4) -> str:
 def _shell_word(s: str) -> str:
     """One argument of the copy-paste commands the hook prints: shlex on POSIX, double quotes on Windows."""
     if os.name == "nt":
-        return f'"{s}"' if not s or any(ch.isspace() for ch in s) else s
+        return f'"{s}"' if not s or re.search(r"[\s&|<>^()%!,;=]", s) else s  # & would end the command
     return shlex.quote(s)
 
 
@@ -1653,16 +1658,16 @@ def hook_messages(reports: list[FileReport], python: str, script: str) -> tuple[
     finding, cleaned; the model's sentence carries rule ids and counts only, never text from the file."""
     worst = max(reports, key=lambda r: RANK[r.verdict])  # ties keep scan order: cwd files before state paths
     others = [r for r in reports if r is not worst and r.verdict != "CLEAN"]
-    path, counts = clean(worst.path), rule_counts(worst)
+    path, counts = clean(worst.path).replace("|", "\u00a6"), rule_counts(worst)  # "|" separates the parts
     counts += f" ({worst.accepted_count()} accepted)" if worst.accepted_count() else ""
     first = worst_findings(worst)[0]
-    reason = clean(first.reason)
+    reason = clean(first.reason).replace("|", "\u00a6")  # file text must not forge a second "review:" part
     if len(reason) > HOOK_REASON_CHARS:
         reason = reason[:HOOK_REASON_CHARS - 3] + "..."
     parts = [f"agentmd-guard: {worst.verdict} {path}: {counts}", (f"L{first.line} " if first.line else "- ") + reason]
     if worst.verdict == "BLOCK":
         parts.append("prompts are blocked until this file is moved or fixed")
-    command = [_shell_word(python), "-I", _shell_word(script), "scan"]
+    command = [_shell_word(clean(python)), "-I", _shell_word(clean(script)), "scan"]
     command += [_shell_word(clean(r.path)) for r in [worst] + others[:3]]
     parts.append("review: " + " ".join(command))
     if worst.kind == "config":
@@ -1693,7 +1698,7 @@ def run_hook(event: dict) -> int:
         stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         log_path = os.path.join(os.path.expanduser("~"), ".claude", "agentmd-guard.log")
         if os.path.isdir(os.path.dirname(log_path)):  # Claude Code shows nothing for this block
-            with open(log_path, "a", encoding="utf-8") as fh:
+            with contextlib.suppress(OSError), open(log_path, "a", encoding="utf-8") as fh:  # the report still prints
                 fh.write(clean(f"{stamp} ConfigChange blocked {path}: {rules}") + "\n")
         with contextlib.redirect_stdout(sys.stderr):
             print_human([report], quiet=False, limit=20)
@@ -1745,8 +1750,8 @@ def cmd_hook(args) -> int:
             return 0
         return run_hook(event) if isinstance(event, dict) else 0
     except Exception as exc:  # catch-all: fail closed and say how to disable
-        print(f"agentmd-guard crashed ({type(exc).__name__}); to disable: {_shell_word(sys.executable)} -I "
-              f"{_shell_word(os.path.realpath(__file__))} hook --uninstall", file=sys.stderr)
+        print(f"agentmd-guard crashed ({type(exc).__name__}); to disable: {_shell_word(clean(sys.executable))} -I "
+              f"{_shell_word(clean(os.path.realpath(__file__)))} hook --uninstall", file=sys.stderr)
         return 2
 
 

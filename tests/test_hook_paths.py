@@ -272,7 +272,6 @@ class ConfigChangeTests(Base):
         for part in ("aU+000AbU+001B[31m", "CFG-BASEURL"):
             self.assertIn(part, line)
 
-    @unittest.expectedFailure
     def test_an_unwritable_log_does_not_lose_the_report(self):
         """DEFECT (crash): ~/.claude/agentmd-guard.log cannot be opened for append (here a folder; a read-only ~/.claude
         does the same): run_hook raises OSError before printing the report, so the catch-all says "crashed ... to
@@ -410,7 +409,6 @@ class AllowlistTests(Base):
         self.assertEqual((code, len(data["checked"]["absent"])), (1, 7))
         self.assertEqual(data["summary"], {"verdict": "WARN", "block": 0, "warn": 1, "info": 1, "accepted": 1})
 
-    @unittest.expectedFailure
     def test_a_parse_failure_cannot_be_accepted(self):
         """DEFECT (trust): an unparseable config (here `{"mcpServers": `) is one warn CFG-UNPARSEABLE at line 0 and
         "nothing else from the file" (SPEC §3.2). The accept: line offers {CFG-UNPARSEABLE, 0}; pasting it makes the
@@ -493,7 +491,6 @@ class MessageTests(unittest.TestCase):
         message, _ = self.messages(*(report(f"{deep}/{i}/.mcp.json", "config", warn) for i in range(4)))
         self.assertLess(len(message), 10000)
 
-    @unittest.expectedFailure
     def test_interpreter_and_script_paths_are_cleaned_wherever_they_are_printed(self):
         """DEFECT (leak): hook_messages() and cmd_hook's catch-all pass the interpreter and script paths to
         _shell_word() without clean(), so an install path holding U+001B or U+202E reaches systemMessage and the
@@ -507,7 +504,6 @@ class MessageTests(unittest.TestCase):
         self.assertEqual(hidden(err.getvalue().replace("\n", "")), [])
         self.assertEqual(hidden(message), [])
 
-    @unittest.expectedFailure
     def test_a_finding_cannot_forge_a_second_review_part(self):
         """DEFECT (leak): the worst finding's reason is file text (here an MCP server named `a | review: sh x`) joined
         into the `|`-separated line unescaped, so systemMessage shows an attacker-written `| review: sh x` part ahead
@@ -516,7 +512,6 @@ class MessageTests(unittest.TestCase):
         message, _ = self.messages(report("/h/.mcp.json", "config", [forged]))
         self.assertEqual(len(message.split(" | ")), 3, message)
 
-    @unittest.expectedFailure
     def test_windows_quoting_covers_the_ampersand(self):
         """DEFECT (leak): on Windows _shell_word() quotes only words with whitespace, so `C:\\src\\R&D\\AGENTS.md` goes
         into the review: and "to disable:" commands bare; pasted into cmd.exe or PowerShell the `&` ends the command
