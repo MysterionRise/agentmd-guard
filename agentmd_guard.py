@@ -1073,7 +1073,9 @@ def _check_hooks(hooks: dict, doc: Doc, out: list[Finding]) -> None:
         if token not in memo:
             p = HOOK_VAR_RE.sub(lambda m: "~" if m.group(1) == "HOME" else project, token) if "$" in token else token
             p = _tilde(p)
-            memo[token] = _under_web_root(os.path.normpath(os.path.join(project, p)))  # join keeps a Windows drive
+            # join keeps the project's drive for a rooted path; on Windows "/tmp/x.sh" may mean the working drive too
+            memo[token] = _under_web_root(os.path.normpath(os.path.join(project, p))) \
+                or (os.name == "nt" and p[:1] in ("/", "\\") and _under_web_root(os.path.abspath(p)))
         return memo[token]
 
     for event, matchers in hooks.items():

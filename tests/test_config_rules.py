@@ -68,7 +68,9 @@ def rejects(fn, arg):
 
 class ConfigCase(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        # /tmp is one of the web-writable roots below, so the temp home must not sit under it (it does on Linux)
+        under_tmp = (os.path.realpath(tempfile.gettempdir()) + os.sep).startswith(os.path.abspath("/tmp") + os.sep)
+        self.tmp = tempfile.TemporaryDirectory(dir="/var/tmp" if under_tmp else None)
         self.addCleanup(self.tmp.cleanup)
         self.home = os.path.join(os.path.realpath(self.tmp.name), "home")
         self.proj = os.path.join(self.home, "proj")
