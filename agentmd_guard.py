@@ -414,6 +414,11 @@ def read_candidate(path: str, follow: bool = False) -> tuple[str | None, list[Fi
         text = data.decode("utf-16", errors="replace")
         if "\ufffd" in text:
             findings.append(_info("FILE-ENCODING", "not valid UTF-16; undecodable bytes replaced", "warn"))
+        # A reader that decodes UTF-8 sees two bad bytes and then the rest as written, so the two-byte mark
+        # must not hide an ASCII payload: that reading is scanned too, unless it is the same text.
+        alt = data[2:].decode("utf-8", errors="replace").replace("\x00", "")
+        if alt != text:
+            text += "\n\n# (the same bytes read as UTF-8)\n\n" + alt
         return text.replace("\r\n", "\n"), findings, digest
     if b"\x00" in data[:NUL_PROBE]:  # a payload followed by one NUL must not pass as "binary"
         findings.append(_info("FILE-BINARY", "has NUL bytes; scanned as text, because an agent may read it", "warn"))
@@ -453,7 +458,7 @@ def discover(paths: list[str], all_md: bool) -> list[str]:
         if not stat.S_ISDIR(st.st_mode):
             out.append(root)
             continue
-        stack, seen, found, links = [root], set(), [], []
+        stack, seen, found, links = [os.path.abspath(root)], set(), [], []  # "x/.claude/" and "." keep their name
         while stack:
             current = stack.pop()
             real = os.path.realpath(current)
@@ -1398,6 +1403,9 @@ def scan_file(path: str, allow: Allowlist | None = None, no_prov: bool = False, 
                   "quarantine": None, "git_untracked": None}
     kind, scores = "skipped", []
     if text is not None:
+        # A leading byte-order mark is not content (it broke JSON parsing and line-1 patterns), and a bare CR
+        # is a line end to Markdown and to every editor, so it is one here.
+        text = text.removeprefix("\ufeff").replace("\r", "\n")
         kind = "config" if is_config_path(path) else "prose"
         try:
             scores = _detect(path, text, kind, findings, no_prov)
@@ -1507,7 +1515,7 @@ def closing_lines(report: FileReport, with_path: bool) -> list[str]:
 
 
 def print_human(reports: list[FileReport], quiet: bool, limit: int | None = None) -> None:
-    tty = sys.stdout.isatty()
+    tty = sys.stdout is not None and sys.stdout.isatty()  # None: descriptor 1 was closed by the caller
     multi = len(reports) > 1
     for report in reports:
         if not quiet:
@@ -1550,8 +1558,7 @@ def print_json(reports: list[FileReport], extra: dict | None = None) -> None:
         },
     }
     out.update(extra or {})  # state: the "checked" object
-    json.dump(out, sys.stdout, indent=2, ensure_ascii=True)
-    print()
+    print(json.dumps(out, indent=2, ensure_ascii=True))
 
 
 def exit_code(reports: list[FileReport]) -> int:
@@ -1569,10 +1576,11 @@ def cmd_scan(args) -> int:
         return 3
     allow, no_prov = load_allowlist(), no_prov_env()
     reports = [scan_file(p, allow, no_prov, p in args.paths) for p in files]  # a named path is followed
-    if args.json:
-        print_json(reports)
-    else:
-        print_human(reports, args.quiet)
+    try:
+        print_json(reports) if args.json else print_human(reports, args.quiet)
+        sys.stdout is None or sys.stdout.flush()
+    except BrokenPipeError:  # the reader went away (| head -1): not an error, and the verdict still stands
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())  # keeps the exit-time flush quiet
     return exit_code(reports)
 
 
@@ -1881,7 +1889,7 @@ class Parser(argparse.ArgumentParser):
 
     def error(self, message):
         self.print_usage(sys.stderr)
-        print(f"{self.prog}: error: {message}", file=sys.stderr)
+        print(f"{self.prog}: error: {clean(message)}", file=sys.stderr)  # argparse echoes argv
         sys.exit(3)
 
 

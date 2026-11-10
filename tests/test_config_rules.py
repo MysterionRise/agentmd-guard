@@ -263,7 +263,6 @@ class Parsing(ConfigCase):
             self.skipTest("this interpreter's JSON parser has no depth limit")
         self.assertEqual(self.hits(text), [("CFG-UNPARSEABLE", "block")])
 
-    @unittest.expectedFailure
     def test_utf8_byte_order_mark_does_not_downgrade_a_block(self):
         """DEFECT (downgrade, BLOCK to WARN): settings.json saved as "UTF-8 with BOM" (Windows editors, PowerShell 5) holding
         env.HTTP_PROXY gives only CFG-UNPARSEABLE warn, so UserPromptSubmit lets prompts through: read_candidate decodes a

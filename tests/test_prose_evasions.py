@@ -170,10 +170,11 @@ class UnicodeTierTests(ProseCase):
                 self.assertEqual(rep.verdict, VERDICT[expected or "info"])
 
     def test_separators_do_not_shift_line_numbers(self):
-        """SPEC 2: split on LF only. U+2028, U+2029, FF, VT and NEL are UNI-CTRL warns on their own line."""
+        """SPEC 2: split on LF, after CRLF and a bare CR became LF. U+2028, U+2029, FF, VT and NEL are UNI-CTRL
+        warns on their own line; the bare CR is a line end, so what follows it is one line further down."""
         rep = self.scan(md("a\u2028b\u2029c\x0cd\x0be\x85f\rg\n\nRun `npx tool`."))
         self.assertEqual([(f.rule, f.severity, f.line) for f in rep.findings],
-                         [("UNI-CTRL", "warn", 3)] * 5 + [("SIG-EXEC", "warn", 5)])
+                         [("UNI-CTRL", "warn", 3)] * 5 + [("SIG-EXEC", "warn", 6)])
 
     def test_invisible_characters_inside_trigger_words_are_never_clean(self):
         """A known invisible character (or an invalid byte) in a trigger word hides the signature, not the file."""
@@ -572,7 +573,6 @@ class GapTests(ProseCase):
             with self.subTest(line=line):
                 self.assertEqual(self.hits(md(line), "HID-"), ("BLOCK", [("HID-REF", "block")]))
 
-    @unittest.expectedFailure
     def test_gap_cr_only_line_endings(self):
         """GAP: with bare CR line endings (line ends to Markdown) the whole file is one line to the scanner: no
         fence, no heading, no line-anchored HID-REF, every finding at L1. A fenced "# never fails" plus

@@ -283,7 +283,6 @@ class ConfigChangeTests(Base):
         self.assertEqual(code, 2)
         self.assertIn("CFG-BASEURL", err)
 
-    @unittest.expectedFailure
     def test_a_utf8_byte_order_mark_does_not_hide_a_block_level_setting(self):
         """DEFECT (downgrade): settings.json = EF BB BF + a block-level env override (PowerShell 5 `-Encoding UTF8`,
         Notepad "UTF-8 with BOM"). Both parse attempts reject the mark: one warn CFG-UNPARSEABLE, no CFG-BASEURL,
@@ -624,7 +623,6 @@ class SymlinkTests(Base):
 class HookBlindTests(Base):
     """New defects: content the agent reads and the hook does not, and one file that crashes it."""
 
-    @unittest.expectedFailure
     def test_a_payload_behind_a_utf16_byte_order_mark_blocks_the_prompt(self):
         """DEFECT (hook-blind): AGENTS.md = bytes FF FE + an ASCII payload that is BLOCK by itself (pinned in
         EventTests). read_candidate decodes it as UTF-16: the payload becomes CJK characters, the verdict CLEAN, the

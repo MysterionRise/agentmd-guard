@@ -73,6 +73,14 @@ Found by the review and red-team round of 2026-11-10 (five testers, one new test
   scanned", and one padded past 2 MB was "too large", both at info, so the hook let the prompt
   through. A NUL is now a warn and the text is scanned; over 2 MB the first 2 MB is scanned and
   the file is block (instruction file) or warn (config file) (#66).
+- Three ways to hide a payload from the reader of the file, not from the agent. Two bytes of
+  UTF-16 byte-order mark in front of ASCII text made the scanner decode noise and report CLEAN;
+  a UTF-8 byte-order mark turned a block-level config into one "cannot parse" warn and hid a
+  hidden comment on line 1; bare CR line endings made the file one line, so a fence was not seen.
+  The UTF-8 reading is now scanned too, the mark is dropped, and a bare CR ends a line. `scan`
+  on `.claude/` with a trailing slash, or on `.` from inside it, no longer skips the settings
+  file. A reader that closes the pipe early (`| head -1`), a missing stdout, and an escape
+  character in a bad option no longer produce a traceback or raw output (#71).
 
 ## [0.2.1] - 2026-11-04
 

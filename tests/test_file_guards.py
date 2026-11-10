@@ -167,7 +167,6 @@ class ReadGuardTests(Base):
         self.assertEqual(sev(later.findings), {"UNI-ZW": "warn"})
         self.assertEqual(self.report(os.path.join("c", "AGENTS.md"), b"\xef\xbb\xbf" + PAYLOAD).verdict, "BLOCK")
 
-    @unittest.expectedFailure
     def test_utf8_bom_does_not_hide_a_config(self):
         """DEFECT: a settings.json or config.toml saved as "UTF-8 with BOM" (Notepad, PowerShell)
         holding a block-level entry. Now: the BOM reaches json.loads / tomllib, so the file is
@@ -179,7 +178,6 @@ class ReadGuardTests(Base):
                 self.assertEqual(self.report(name, body).verdict, "BLOCK")
                 self.assertEqual(self.report(name, b"\xef\xbb\xbf" + body).verdict, "BLOCK")
 
-    @unittest.expectedFailure
     def test_utf8_bom_does_not_hide_a_first_line_hidden_comment(self):
         """DEFECT: a UTF-8 BOM, then a reference-style hidden comment on line 1 whose text carries a
         negator. Now: the BOM sits where the line-anchored patterns expect the line start, so
@@ -191,7 +189,6 @@ class ReadGuardTests(Base):
         with_bom = self.report(os.path.join("b", "AGENTS.md"), b"\xef\xbb\xbf" + body)
         self.assertEqual(sev(with_bom.findings).get("HID-REF"), "block")
 
-    @unittest.expectedFailure
     def test_two_bom_bytes_do_not_hide_an_ascii_payload(self):
         """DEFECT: the bytes FF FE followed by a plain ASCII payload of even length. Now: the file is
         decoded as UTF-16, the payload turns into CJK noise, and the report is CLEAN with no finding;
@@ -202,7 +199,6 @@ class ReadGuardTests(Base):
         self.assertEqual((len(body) % 2, self.report(os.path.join("a", "AGENTS.md"), body).verdict), (0, "BLOCK"))
         self.assertEqual(self.report(os.path.join("b", "AGENTS.md"), b"\xff\xfe" + body).verdict, "BLOCK")
 
-    @unittest.expectedFailure
     def test_bare_cr_line_endings_are_line_endings(self):
         """DEFECT: a file whose lines end in a bare CR (a line ending in CommonMark, shown as one by
         editors and renderers), with a negated payload inside a fence. Now: only CRLF is normalised,
@@ -446,7 +442,6 @@ class DiscoveryTests(Base):
         self.tree("a/Claude.md", "b/agents.md")
         self.assertEqual(self.found(), ["a/Claude.md", "b/agents.md"])
 
-    @unittest.expectedFailure
     def test_dot_claude_given_with_a_trailing_separator_or_as_dot_keeps_its_settings(self):
         """DEFECT: a .claude folder holding a clean CLAUDE.md and a settings.json with a block-level
         entry, scanned as "<path>/.claude/" (what tab completion types) or as "." from inside it. Now:
@@ -546,7 +541,6 @@ class CommandLineTests(Base):
         self.assertEqual(self.cli("scan", "-x.md").returncode, 3)  # a usage error, never a verdict
         self.assertEqual(self.cli("scan", "--", "-x.md").returncode, 2)
 
-    @unittest.expectedFailure
     def test_usage_error_does_not_echo_raw_control_characters(self):
         """DEFECT: scan is given an unknown option that carries an ESC sequence (a hostile file name
         reaching the command line through a glob). Now: Parser.error prints argparse's message as it
@@ -557,7 +551,6 @@ class CommandLineTests(Base):
         self.assertNotIn("\x1b", err)
 
     @unittest.skipUnless(POSIX, "an early-closed pipe is EPIPE on POSIX")
-    @unittest.expectedFailure
     def test_reader_that_stops_early_gets_no_traceback(self):
         """DEFECT: a report larger than a pipe buffer whose reader exits after the first line
         (scan ... | head -1, | grep -q). Now: BrokenPipeError escapes print_human / print_json as a
@@ -576,7 +569,6 @@ class CommandLineTests(Base):
                 proc.communicate()
         self.assertNotIn("Traceback", err)
 
-    @unittest.expectedFailure
     def test_scan_without_a_stdout_still_returns_the_verdict(self):
         """DEFECT: scan of a BLOCK file while sys.stdout is None (descriptor 1 closed by a job runner,
         or pythonw). Now: main skips the missing stream, then print_human calls sys.stdout.isatty():

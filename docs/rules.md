@@ -216,6 +216,7 @@ socket, never opened (info); a symlink you named, or one among the hook's or `st
 is read through to a regular file and says so (`FILE-LINK`, info); a symlink found in a folder
 walk is never followed and, unless its target was scanned anyway, is `FILE-NOT-REGULAR` at warn; over 2 MB: the first 2 MB is scanned, block for an instruction file and warn for a config file;
 a NUL byte in the first 8 KB: warn, and the text is scanned all the same;
-not valid UTF-8, undecodable bytes replaced (warn); a line over 4,000 characters in an
+not valid UTF-8, undecodable bytes replaced (warn; a file with a UTF-16 byte-order mark is read
+as UTF-16 and as UTF-8, and a leading UTF-8 mark is dropped); a line over 4,000 characters in an
 instruction file, of which only the first 4,000 were pattern-matched (warn; config files are
 parsed whole, so never).
