@@ -558,7 +558,6 @@ class KnownDefectTests(Base):
         self.assertEqual(code, 0)
         self.assertIn("FILE-ERROR x1", json.loads(out)["systemMessage"])
 
-    @unittest.expectedFailure
     def test_d4_session_start_masks_secret_values(self):
         """DEFECT D4: an MCP server's `--api-key <value>` argument and the password of env.HTTPS_PROXY =
         http://user:password@host reach systemMessage through the worst finding's reason. Decided: masked."""
@@ -567,7 +566,6 @@ class KnownDefectTests(Base):
             self.put(self.home, ".claude", "settings.json", data=data)
             self.assertNotIn(secret, self.hook(SS)[1])
 
-    @unittest.expectedFailure
     def test_d4_the_blocked_prompt_report_masks_url_credentials(self):
         """DEFECT D4 (same value, other channel): the UserPromptSubmit report prints that finding's reason and excerpt
         on stderr, password included. Decided for the reason: masked."""

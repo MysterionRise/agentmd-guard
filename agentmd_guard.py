@@ -225,6 +225,19 @@ IMPORT_RE = re.compile(r"(?m)^@((?:~|\.{1,2})?/\S+|[\w.-]+/\S*|[\w-]+\.[\w.-]+)"
 
 # CFG-* and output hygiene
 SECRET_KEY_RE = re.compile(r"token|key|secret|password|authorization|helper", re.IGNORECASE)
+# Secrets in the text of a config finding (SPEC §2): URL userinfo, secret-looking query values, the argument
+# after a secret-looking flag, KEY=value / "Key: value" pairs, and well-known token prefixes. Every
+# quantifier before a literal is bounded, so a megabyte of one character stays linear.
+_SECRET_WORD = r"(?:token|key|secret|password|passwd|auth|credential)"
+MASK_RES = tuple((re.compile(p, re.IGNORECASE), r) for p, r in (
+    (r"(://)[^/\s:@]{1,80}:[^/\s@]{1,200}@", r"\1<redacted>@"),
+    (r"([?&][\w.-]{0,40}" + _SECRET_WORD + r"[\w.-]{0,40}=)[^&\s]+", r"\1<redacted>"),
+    (r"(--?[\w-]{0,40}" + _SECRET_WORD + r"[\w-]{0,40}[= ])(?!<redacted)\S+", r"\1<redacted>"),
+    (r"(" + _SECRET_WORD + r"[\w-]{0,40}\s?[=:]\s?(?:bearer\s)?)(?!<redacted)[^\s&]+", r"\1<redacted>"),
+    (r"\b(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA|AIza|eyJ)[\w.-]{12,}", "<redacted>"),
+))
+MASK_HINTS = ("@", "token", "key", "secret", "passw", "auth", "credential", "sk-", "gh", "xox", "akia", "aiza", "eyj")
+MASK_SCAN, REASON_MAX = 2000, 300  # a config reason is masked over its first 2,000 characters, then cut to 300
 CFG_SHELL_COMMANDS = frozenset({"sh", "bash", "zsh", "launchctl", "osascript", "curl", "wget"})
 CURL_PIPE_RE = re.compile(r"curl [^|\n]{0,300}\|")
 # An interpreter is an ordinary MCP or hook command ("node dist/server.js"); with an inline-code flag,
@@ -315,6 +328,15 @@ def redact(key: str, value) -> str:
     if SECRET_KEY_RE.search(key):
         return f"<redacted, {len(text)} chars>"
     return text
+
+
+def mask(text: str) -> str:
+    """A config finding's reason with secret-looking values replaced and its length bounded."""
+    text, low = text[:MASK_SCAN], text[:MASK_SCAN].lower()
+    if any(h in low for h in MASK_HINTS):  # substring tests, not five substitutions, for thousands of plain reasons
+        for pattern, repl in MASK_RES:
+            text = pattern.sub(repl, text)
+    return text if len(text) <= REASON_MAX else text[:REASON_MAX] + "..."
 
 
 def excerpt(line: str, col: int = 1) -> str:
@@ -537,7 +559,9 @@ class Doc:
         return self.section_names[self.section[i]]
 
     def finding(self, rule, severity, i, col0, reason, decoded=None, excerpt_text=None) -> Finding:
-        if excerpt_text is None:
+        if is_config_path(self.path):
+            shown = ""  # a config line can hold a secret next to the finding: the reason is the curated text
+        elif excerpt_text is None:
             shown = excerpt(self.lines[i], col0 + 1)
         else:  # multi-line hidden text: flatten its first few hundred characters
             shown = excerpt(" ".join(excerpt_text[:EXCERPT_LEN * 4].split()))
@@ -1046,7 +1070,10 @@ def check_config(path: str, text: str, doc: Doc) -> list[Finding]:
                 # VS Code's mcp.json allows comments and trailing commas
                 data = json.loads(_strip_jsonc(text), parse_int=_json_int)
                 out.append(Finding("CFG-UNPARSEABLE", "info", 0, 0, "(file)", f"not strict JSON {problem}; read as JSONC", ""))
-        return out + _config_findings(data, doc)
+        out += _config_findings(data, doc)
+        for f in out:
+            f.reason = mask(f.reason)
+        return out
     except json.JSONDecodeError:
         pass  # the retry failed too: problem names the strict parser's position
     except ValueError as exc:  # TOMLDecodeError, or tomllib's int() past the digit limit: Codex cannot load it either

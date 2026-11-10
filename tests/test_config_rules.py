@@ -514,7 +514,6 @@ class Output(ConfigCase):
         hidden = {ch for ch in self.rendered(report) if ch != "\n" and unicodedata.category(ch) in guard.HIDDEN_CATEGORIES}
         self.assertEqual(sorted(hidden), [])
 
-    @unittest.expectedFailure
     def test_d4_config_findings_carry_no_excerpt(self):
         """DEFECT D4: the excerpt of a config finding is the raw line, so {"env": {"ANTHROPIC_AUTH_TOKEN": "<value>"}}
         prints the value next to its own "<redacted>" reason, and a server's env token rides along with CFG-MCP.
@@ -526,7 +525,6 @@ class Output(ConfigCase):
                 self.assertEqual([f.excerpt for f in report.findings if f.excerpt], [])
                 self.assertNotIn(SECRET, self.rendered(report))
 
-    @unittest.expectedFailure
     def test_d4_reasons_mask_secret_values(self):
         """DEFECT D4: reasons print URL userinfo, secret-looking query values, the argument after a secret-looking flag
         and KEY=value with a secret-looking key, and the SessionStart line repeats them. Decided: each is masked."""
@@ -547,7 +545,6 @@ class Output(ConfigCase):
                 self.assertEqual([f.rule for f in report.findings if SECRET in f.reason], [])
                 self.assertNotIn(SECRET, self.hook_line(report))
 
-    @unittest.expectedFailure
     def test_bearer_value_in_server_args_is_not_printed(self):
         """DEFECT (leak): MCP args ["--header", "Authorization: Bearer <value>"], the usual mcp-remote form, print the value
         in the CFG-MCP reason and in the SessionStart line. The masks decided for D4 would not catch it: "--header" is not

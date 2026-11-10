@@ -45,6 +45,11 @@ Found by the review and red-team round of 2026-11-10 (five testers, one new test
   MCP server beside an array nested 64 levels came back as a single `CFG-UNPARSEABLE` warn, which
   does not refuse a prompt. Findings above the depth cap are now kept, and a file nested too
   deeply for the parser itself, where nothing could be checked, is block (#62).
+- Secrets from a config file are no longer printed. The reason of a token or helper finding was
+  redacted, but its excerpt was the raw line; proxy URLs printed their `user:password@`, and an MCP
+  server's `--api-key <value>` or `Authorization: Bearer <value>` argument printed whole, also in
+  the SessionStart line. Config findings now carry no excerpt, and their reasons are masked and
+  cut at 300 characters (#64).
 
 ## [0.2.1] - 2026-11-04
 

@@ -142,7 +142,7 @@ reported at block. That is why the sections of this file list one group each.
 
 Every server under an `mcpServers` or `mcp_servers` table, or under VS Code's `servers` table
 when its entries carry a command or a URL, is reported as `CFG-MCP` (warn) with its name,
-command, arguments and, for a remote server, its host. `CFG-MCP-REMOTE` (warn) is a remote
+command, arguments (secret-looking values masked) and, for a remote server, its host. `CFG-MCP-REMOTE` (warn) is a remote
 server (`url`, `httpUrl` or `serverUrl`) whose host is not on the allow-list of the exfiltration
 section; the host is reported, never the URL, which may carry a token. `CFG-MCP-SHELL` (block) is a server whose command is a shell
 (`sh`, `bash`, `zsh`), `curl` or `wget`, or the macOS service launcher or script runner, or

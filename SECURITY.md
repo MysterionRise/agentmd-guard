@@ -22,7 +22,9 @@ payloads or working bypasses in public issues.
   file must not be able to time the hook out.
 - The hook failing open: a crash or timeout that lets a BLOCK-level file through on
   `UserPromptSubmit`.
-- A config value under a secret-looking key printed unredacted.
+- A secret printed from a config file: a value under a secret-looking key, URL credentials, the
+  argument after a secret-looking flag, or a well-known token prefix, in any output including
+  the hook's SessionStart line.
 
 ## Out of scope
 
