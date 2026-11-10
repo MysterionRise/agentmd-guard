@@ -151,14 +151,17 @@ section; the host is reported, never the URL, which may carry a token. `CFG-MCP-
 (`sh`, `bash`, `zsh`), `curl` or `wget`, or the macOS service launcher or script runner, or
 whose arguments contain the service launcher or a pipe-to-shell download; or whose command is
 an interpreter (`node`, `python`, `python3`, `deno`, `bun`, `ruby`, `perl`, `php`, or `env`)
-given an inline-code flag (`-e`, `-c`, `--eval`, `-p`, `--print`, `eval`) or a script under a
-folder the web can write to (Downloads, Desktop, temp). A plain `node dist/server.js` stays
-`CFG-MCP`. The commands themselves are named in the execution section above, not here.
+given an inline-code flag (`-e`, `-c`, `--eval`, `-p`, `--print`, `eval`) among its own flags,
+alone or in a short cluster, or a script under a folder the web can write to (Downloads,
+Desktop, temp); or any server whose own command sits in such a folder. Inline code is judged as
+for hooks, so other shells, PowerShell and the Windows command processor count, and a program
+is recognised whatever its folder, letter case, extension or version digits. A plain
+`node dist/server.js` stays `CFG-MCP`, and so does a flag that follows the script. The commands themselves are named in the execution section above, not here.
 
 ## Config checks: unpinned runners (CFG-MCP-UNPINNED)
 
 A server started with `npx` or `uvx` whose first package argument carries no `@version` (or
-`==version`): `npx -y some-package` and a bare `npx some-package` alike. Warn.
+`==version`; a dist-tag such as `@latest` is not a version): `npx -y some-package` and a bare `npx some-package` alike. Warn.
 
 ## Config checks: base URL, token, helper (CFG-BASEURL, CFG-TOKEN, CFG-HELPER)
 
@@ -168,8 +171,9 @@ Under a Claude Code `env` table, in any letter case: `ANTHROPIC_BASE_URL`, `HTTP
 top-level `apiKeyHelper` (value redacted), or `NODE_OPTIONS` carrying a preload flag
 (`--require`, `-r`, `--import`, `--loader`, `--experimental-loader`), is `CFG-HELPER` (block).
 Other `NODE_OPTIONS` values are not reported. In a Codex
-config, `chatgpt_base_url` or any key ending in `base_url` whose host is not under `openai.com`
-is `CFG-BASEURL`; a localhost address counts too.
+config, `chatgpt_base_url` or any key ending in `base_url` whose host is not under `openai.com` or
+`chatgpt.com` is `CFG-BASEURL`; a localhost address counts too, a key under a server's own `env`
+table does not.
 
 ## Config checks: bypass settings (CFG-BYPASS)
 

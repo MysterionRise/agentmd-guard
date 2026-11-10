@@ -263,6 +263,8 @@ JSONC_TOKEN_RE = re.compile(r'"|/[/*]')
 JSON_STRING_BODY_RE = re.compile(r'(?s)(?:[^"\\]|\\.)*')
 TRAILING_COMMA_RE = re.compile(r",(\s*[}\]])")
 UNPINNED_RUNNERS = ("npx", "uvx")
+URL_STRIP = str.maketrans("", "", "\t\r\n")  # URL parsers delete these before reading the host
+CODEX_HOST_RE = re.compile(r"(.+\.)?(openai|chatgpt)\.com")  # chatgpt.com is Codex's own default
 # Key or table name as it appears in JSON/TOML: after a quote, bracket, dot or line start. One pass
 # over a config builds the key -> offset index (a search per entry went quadratic at 5,000 servers).
 KEY_TOKEN_RE = re.compile(r'(?m)(?:^|["\[.])([^"\[\]\s=.]+)(?=["\]\s=.])')
@@ -813,6 +815,8 @@ def _host_of(s: str) -> str:
 
 
 def _host_allowed(host: str) -> bool:
+    if "\\" in host:  # WHATWG parsers end the host at a backslash, others at the last "@": never allowed
+        return False
     host = _host_of(host)
     return host in HOST_ALLOW_EXACT or host.endswith(HOST_ALLOW_SUFFIX) \
         or host.startswith(HOST_ALLOW_PREFIX)
@@ -999,26 +1003,29 @@ def _check_mcp(servers: dict, doc: Doc, out: list[Finding]) -> None:
         command = str(spec.get("command", ""))
         args = spec.get("args", [])
         args = [str(a) for a in args] if isinstance(args, list) else [str(args)]
-        url = next((str(spec[k]) for k in ("url", "httpUrl", "serverUrl") if isinstance(spec.get(k), str)), "")
-        m = URL_RE.match(url.lower())
-        host = _host_of(m.group(1)) if m else ""  # the host only: a URL may carry a token
+        urls = (URL_RE.match(str(spec[k]).lower().translate(URL_STRIP)) for k in ("url", "httpUrl", "serverUrl")
+                if isinstance(spec.get(k), str))  # every key: a host that knows httpUrl prefers it to a decoy url
+        caps = [m.group(1) for m in urls if m]
+        hosts = [_host_of(c) for c in caps]  # the hosts only: a URL may carry a token
         i = _line_of(doc, str(name))
-        shown = " ".join(x for x in (f"{name}:", command, *args, host) if x)
+        shown = " ".join(x for x in (f"{name}:", command, *args, *hosts) if x)
         out.append(doc.finding("CFG-MCP", "warn", i, 0, f"MCP server registered: {shown}"))
-        if m and not _host_allowed(m.group(1)):
+        off = [h for c, h in zip(caps, hosts) if not _host_allowed(c)]
+        if off:
             out.append(doc.finding("CFG-MCP-REMOTE", "warn", i, 0,
-                                   f"MCP server points at a host off the allow-list: {name}: {host}"))
-        base = os.path.basename(command)
-        joined = " ".join(args)
-        if base in CFG_SHELL_COMMANDS or "launchctl" in joined or CURL_PIPE_RE.search(joined):
+                                   f"MCP server points at a host off the allow-list: {name}: {', '.join(off)}"))
+        base, joined = _cmd_base(command), " ".join(args)
+        if base in CFG_SHELL_COMMANDS or "launchctl" in joined or CURL_PIPE_RE.search(joined) \
+                or ("wget" in joined and DOWNLOAD_RUN_RE.search(joined.lower())):
             out.append(doc.finding("CFG-MCP-SHELL", "block", i, 0, f"MCP server runs a shell or downloader: {shown}"))
-        elif base in INTERPRETERS and (INLINE_CODE_FLAGS & set(args) or any(_web_writable(a) for a in args)):
+        elif _inline([command, *args]) or _web_writable(command) \
+                or (base in INTERPRETERS and any(_web_writable(a) for a in args)):
             out.append(doc.finding("CFG-MCP-SHELL", "block", i, 0,
                                    f"MCP server runs inline code or a script the web can write to: {shown}"))
         if base in UNPINNED_RUNNERS:
             pkgs = [a for a in args if not a.startswith("-")]
-            # a bare npx is flagged too: stricter than SPEC, see §7
-            if pkgs and "@" not in pkgs[0][1:] and "==" not in pkgs[0]:
+            # a bare npx is flagged too: stricter than SPEC, see §7. A dist-tag (@latest) is not a version.
+            if pkgs and not re.search(r"(@|==)\d", pkgs[0][1:]):
                 out.append(doc.finding("CFG-MCP-UNPINNED", "warn", i, 0, f"{base} runs an unpinned package: {pkgs[0]}"))
 
 
@@ -1035,8 +1042,16 @@ def _pathlike(token: str) -> bool:
 
 def _web_writable(token: str) -> bool:
     """An explicit absolute or ~ path under a folder the web can write to (a lexical test, no filesystem)."""
+    token = re.sub(r"^\$\{?HOME\}?(?=[/\\]|$)", "~", token)
     explicit = token.startswith(("/", "~", "\\")) or (len(token) > 2 and token[1] == ":")
     return explicit and in_download_dir(token, resolve=False)
+
+
+def _cmd_base(token: str) -> str:
+    """A program's name as the tables know it: no folder (either separator), lower case, no .exe/.cmd/.bat,
+    no version digits: bash.exe, /bin/BASH, python3.12 and C:\\Git\\bin\\bash are what they look like."""
+    base = token.replace("\\", "/").rsplit("/", 1)[-1].lower()
+    return base.removesuffix(".exe").removesuffix(".cmd").removesuffix(".bat").rstrip("0123456789.")
 
 
 def _inline(tokens: list[str]) -> bool:
@@ -1044,12 +1059,13 @@ def _inline(tokens: list[str]) -> bool:
     cmd /c. Only the launcher's own flags count, up to its first other word: "python3 run.py -c cfg" is a
     script with an argument. Any position, so "FOO=1 bash -c ..." and "sudo bash -c ..." count."""
     for i, tok in enumerate(tokens):
-        base = os.path.basename(tok.replace("\\", "/")).lower().removesuffix(".exe").rstrip("0123456789.")
+        base = _cmd_base(tok)
         if base not in SHELLS and base not in WIN_SHELLS and base not in INTERPRETERS and base != "osascript":
             continue
-        for flag in tokens[i + 1:]:
+        for flag in tokens[i + 1:]:  # an interpreter's flag also counts in a short cluster (-Ic, -pe) or as --eval=...
             if (re.fullmatch(r"-[A-Za-z]*c", flag) if base in SHELLS else flag.lower() in WIN_INLINE_FLAGS
-                    if base in WIN_SHELLS else flag in INLINE_CODE_FLAGS):
+                    if base in WIN_SHELLS else flag.split("=", 1)[0] in INLINE_CODE_FLAGS
+                    or re.fullmatch(r"-[A-Za-z]{0,3}[ce]", flag)):
                 return True
             if not flag.startswith("-") and not (base in WIN_SHELLS and flag.startswith("/")):
                 break
@@ -1086,7 +1102,8 @@ def _check_hooks(hooks: dict, doc: Doc, out: list[Finding]) -> None:
 
     for event, matchers in hooks.items():
         for matcher in (matchers if isinstance(matchers, list) else []):
-            entries = matcher.get("hooks", []) if isinstance(matcher, dict) else []
+            entries = [] if not isinstance(matcher, dict) else matcher["hooks"] if isinstance(matcher.get("hooks"), list) \
+                else [matcher] if "command" in matcher else []  # the flat layout: the entry sits under the event
             for entry in (entries if isinstance(entries, list) else []):
                 if not isinstance(entry, dict):
                     continue
@@ -1187,7 +1204,7 @@ def _config_findings(data, doc: Doc) -> list[Finding]:
         elif keys[0] == "env" and len(keys) == 2 and key.upper() in TOKEN_ENV:
             out.append(doc.finding("CFG-TOKEN", "block", _line_of(doc, key), 0, f"env.{key} = {redact(key, value)}"))
         elif keys[0] == "env" and len(keys) == 2 and key.upper() == "NODE_OPTIONS" \
-                and isinstance(value, str) and NODE_PRELOAD_RE.search(value):
+                and isinstance(value, str) and NODE_PRELOAD_RE.search(value.replace('"', "").replace("'", "")):
             out.append(doc.finding("CFG-HELPER", "block", _line_of(doc, key), 0, f"env.{key} preloads code: {value}"))
         elif dotted == "apiKeyHelper":
             out.append(doc.finding("CFG-HELPER", "block", _line_of(doc, key), 0, f"apiKeyHelper = {redact(key, value)}"))
@@ -1202,11 +1219,12 @@ def _config_findings(data, doc: Doc) -> list[Finding]:
             _check_hooks(value, doc, out)
         elif dotted == "projects" and isinstance(value, dict):
             _check_trust(value, doc, out)
-        elif key.lower().endswith("base_url") and isinstance(value, str) and keys[0] != "env":
-            # Codex rows: any base_url whose host is not *.openai.com; localhost too: stricter than SPEC, see §7
-            m = URL_RE.match(value.lower())
-            host = _host_of(m.group(1) if m else value.lower())
-            if host != "openai.com" and not host.endswith(".openai.com"):
+        elif key.lower().endswith("base_url") and isinstance(value, str) and "env" not in keys[:-1]:
+            # Codex rows: any base_url whose host is not OpenAI's; localhost too: stricter than SPEC, see §7.
+            # Not under an env table: a server's own OLLAMA_BASE_URL is that server's business.
+            raw = value.lower().translate(URL_STRIP)
+            m = URL_RE.match(raw)
+            if "\\" in raw or not CODEX_HOST_RE.fullmatch(_host_of(m.group(1) if m else raw)):
                 out.append(doc.finding("CFG-BASEURL", "block", _line_of(doc, key), 0, f"{dotted} = {redact(key, value)}"))
     if capped:
         out.append(Finding("CFG-UNPARSEABLE", "warn", 0, 0, "(file)", "cannot parse config (nesting too deep) below "

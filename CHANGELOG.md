@@ -95,6 +95,13 @@ Found by the review and red-team round of 2026-11-10 (five testers, one new test
   paths are cleaned like every other printed string, a Windows path holding `&` is quoted in
   the commands to paste, and an unwritable `agentmd-guard.log` no longer loses the ConfigChange
   report (#73).
+- Config rules, both directions. Caught now: a shell or interpreter named `bash.exe`, `/bin/BASH`
+  or `python3.12`; inline-code flags in a cluster or with `=`; a server whose own command sits
+  in a web-writable folder; a second download-and-run form in arguments; a real `httpUrl` behind
+  a decoy `url`; `@latest` passing as a version; a host written so that URL parsers disagree
+  about it; a quoted preload flag in the Node options variable; hook files in the flat layout.
+  No longer blocked: a flag that follows the script (`node server.js -p 3000`) or belongs to a
+  subcommand, a base URL in a server's own environment, and Codex's default ChatGPT host (#74).
 
 ## [0.2.1] - 2026-11-04
 
