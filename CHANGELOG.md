@@ -30,11 +30,22 @@ Rule ids are named, never their trigger phrases: see `docs/rules.md` for those.
   line asking you to confirm that each flagged server, hook or permission is yours. The crash
   hint and the review command quote their paths, so an interpreter path with a space pastes
   correctly (#59).
+- **Every registered hook is now reported (zero trust).** A hook whose script sat inside the
+  repository or under `~/.claude/hooks/` used to produce no finding; it is now a `CFG-HOOK` warn
+  like any other hook, which you accept once through the allowlist. Only this script's own
+  entry, exactly as `hook --install` writes it, is exempt. Block-level and never acceptable:
+  download-and-run, a path under a web-writable folder, and inline code, now recognised anywhere
+  in the command (`FOO=1 bash -c`, `sudo bash -lc`), for more shells, PowerShell and `cmd /c`.
+  `hook --install` scans your configuration first and shows what would refuse every prompt. If
+  you have hooks of your own, read "Before you install" in the README (#61).
 
 ### Fixed
 
 Found by the review and red-team round of 2026-11-10 (five testers, one new test file each).
 
+- A hook that downloads and runs code was CLEAN. One path-like word that resolved under the
+  project excused the whole command, and a URL counted as such a word: a pipe-to-shell download
+  as a hook command produced no finding at all. The exemption is gone (#61).
 - Crafted config values no longer crash the scanner. A 5,000-digit integer, a TOML date where a
   string was expected, and a NUL or lone surrogate in a path-like string each raised; `scan` then
   printed a traceback, exited 1 (the WARN code) and skipped the remaining files. Each is now

@@ -112,6 +112,21 @@ script's exact path and lists any other entry mentioning `agentmd_guard` for
 you to judge. Under uv the recorded interpreter is the real one behind
 `.venv/bin/python`, so the hook keeps working if `.venv` is deleted.
 
+**Before you install.** Once the hooks are in, a BLOCK in your own settings refuses every
+prompt, and a block-level finding cannot be accepted. `--install` therefore scans your current
+configuration first and shows anything that would block. The usual cause is one of your own
+hooks: every registered hook is reported, because where a script lives earns it nothing.
+
+- A hook that runs a script or a program is a warn. Read it, then accept it once (see
+  "Accepting a finding"); it comes back if the settings file changes.
+- A hook with inline code blocks. That includes the desktop-notification examples in the Claude
+  Code docs (the macOS script runner given its script on the command line, PowerShell given a
+  command) and any shell given its command flag with the code in quotes. Move the code into a
+  script file and point the hook at the file.
+- A hook that names a path under Downloads, Desktop or a temp folder blocks, including a log or
+  scratch file under `/tmp`. Use a path elsewhere.
+- A hook that downloads and runs code blocks. There is no accepted form of that.
+
 What the hooks do:
 
 | Event | Behaviour |
@@ -364,7 +379,7 @@ reaches block only through the combination.
 | `CFG-TOKEN` | Claude Code auth token and API key variables under `env` (value redacted) | block |
 | `CFG-HELPER` | the API key helper setting (value redacted), or a Node options variable that preloads code | block |
 | `CFG-BYPASS` | Claude Code's permission-bypass default mode or unsandboxed-commands switch; Codex approval policy set to never ask, or sandbox mode set to its full-access value | block |
-| `CFG-HOOK` | a hook whose script is not under `~/.claude/hooks/`, its own repo or this script (bare program names are not locations) | warn; block when the script sits in a folder the web can write to or the command runs inline code |
+| `CFG-HOOK` | every registered hook, wherever its script lives (this script's own entry excepted) | warn, which you can accept; block when the command downloads and runs code, names a path in a folder the web can write to, or carries inline code |
 | `CFG-MCP-ALL` | the setting that auto-approves every project MCP server | warn |
 | `CFG-TRUST-DL` | the Claude Code project-trust file with the trust dialog accepted under `~/Downloads`, `~/Desktop` or `~` itself | warn |
 | `CFG-UNPARSEABLE` | the file does not parse (JSON is retried as JSONC first: a file that parses only that way is still checked and gets an info); only the line and column are reported. Nesting deeper than 64 levels is checked down to that level | warn; block when the nesting is too deep for the parser, so nothing was checked |

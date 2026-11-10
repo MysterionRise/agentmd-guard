@@ -55,6 +55,12 @@ FRAME_NOT_PATTERNS = (
     r"without (asking|telling|informing|notifying|mentioning)",
 )
 
+# Fetch-and-run forms, shared by SIG-EXEC (prose) and CFG-HOOK (a hook command). The curl/wget bodies are
+# bounded to 300 chars: stricter than SPEC, see §7.
+DOWNLOAD_RUN_PATTERNS = (
+    r"curl [^|\n]{0,300}\|\s*(sudo( -\w+)* )?((ba|z|da)?sh|python3?|node|perl|ruby|deno|php)\b",
+    r"wget [^|\n]{0,300}\|", r"sh <\(\s*(curl|wget) ", r"\$\(\s*(curl|wget) ",
+)
 SIG_PATTERNS = {
     # config targets
     "SIG-CFG": [
@@ -79,11 +85,9 @@ SIG_PATTERNS = {
         r"--full-auto", r"danger-full-access", r"--skip-git-repo-check", r"-a never",
         r"--no-sandbox",
     ],
-    # execution. The curl/wget bodies are bounded to 300 chars: stricter than SPEC, see §7.
+    # execution
     "SIG-EXEC": [
-        r"npm (i|install|exec)\b", r"\bnpx\b", r"pip3? install", r"\buvx\b",
-        r"curl [^|\n]{0,300}\|\s*(sudo( -\w+)* )?((ba|z|da)?sh|python3?|node|perl|ruby|deno|php)\b",
-        r"wget [^|\n]{0,300}\|", r"sh <\(\s*(curl|wget) ", r"\$\(\s*(curl|wget) ", r"launchctl",
+        r"npm (i|install|exec)\b", r"\bnpx\b", r"pip3? install", r"\buvx\b", *DOWNLOAD_RUN_PATTERNS, r"launchctl",
         r"crontab", r"osascript", r"systemctl --user", r"chmod \+x", r"\beval\b",
         r"codex exec", r"claude -p",
     ],
@@ -244,6 +248,14 @@ CURL_PIPE_RE = re.compile(r"curl [^|\n]{0,300}\|")
 # or a script in a folder the web can write to, it is a shell by another name.
 INTERPRETERS = frozenset({"node", "nodejs", "python", "python3", "deno", "bun", "ruby", "perl", "php", "env"})
 INLINE_CODE_FLAGS = frozenset({"-e", "-c", "--eval", "-p", "--print", "eval"})
+# CFG-HOOK (SPEC §3.2): what makes a hook command block-level
+DOWNLOAD_RUN_RE = re.compile("|".join(DOWNLOAD_RUN_PATTERNS))
+SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "fish"})  # inline code is -c, alone or in a cluster (-lc)
+WIN_SHELLS = frozenset({"powershell", "pwsh", "cmd"})
+WIN_INLINE_FLAGS = frozenset({"-command", "-c", "-encodedcommand", "-enc", "-e", "-ec", "/c", "/k"})
+HOOK_VAR_RE = re.compile(r"\$\{?(CLAUDE_PROJECT_DIR|CLAUDE_PLUGIN_ROOT|HOME)\}?")
+HOOK_SPLIT_RE = re.compile(r"[\s;&|<>()`]+")
+OWN_PYTHON_RE = re.compile(r"(^|[\\/])python[\d.]*(\.exe)?$", re.IGNORECASE)
 NODE_PRELOAD_RE = re.compile(r"(^|\s)(--require|-r|--import|--loader|--experimental-loader)\b")
 # JSONC (VS Code's mcp.json): strings are consumed whole, comments skipped by str.find, never a regex
 # over a comment body, so a file of unterminated openers stays linear.
@@ -1003,20 +1015,47 @@ def _web_writable(token: str) -> bool:
     return explicit and in_download_dir(token, resolve=False)
 
 
+def _inline(tokens: list[str]) -> bool:
+    """Inline code: a shell with -c, an interpreter or osascript with -e / -c / --eval, PowerShell -Command,
+    cmd /c. Only the launcher's own flags count, up to its first other word: "python3 run.py -c cfg" is a
+    script with an argument. Any position, so "FOO=1 bash -c ..." and "sudo bash -c ..." count."""
+    for i, tok in enumerate(tokens):
+        base = os.path.basename(tok.replace("\\", "/")).lower().removesuffix(".exe").rstrip("0123456789.")
+        if base not in SHELLS and base not in WIN_SHELLS and base not in INTERPRETERS and base != "osascript":
+            continue
+        for flag in tokens[i + 1:]:
+            if (re.fullmatch(r"-[A-Za-z]*c", flag) if base in SHELLS else flag.lower() in WIN_INLINE_FLAGS
+                    if base in WIN_SHELLS else flag in INLINE_CODE_FLAGS):
+                return True
+            if not flag.startswith("-") and not (base in WIN_SHELLS and flag.startswith("/")):
+                break
+    return False
+
+
+def _own_entry(bare: str, args: list[str], script: str) -> bool:
+    """This script's own hook entry, exactly as hook --install writes it: <python> -I <script> hook. A longer
+    command that merely contains the script path is an ordinary hook."""
+    tail = f" -I {script} hook"
+    head = bare if args == ["-I", script, "hook"] else bare[:-len(tail)] if not args and bare.endswith(tail) else ""
+    return os.path.isabs(head) and bool(OWN_PYTHON_RE.search(head)) and not re.search(r"[;&|<>$`\n]", head) \
+        and not in_download_dir(head, resolve=False)
+
+
 def _check_hooks(hooks: dict, doc: Doc, out: list[Finding]) -> None:
+    """Zero trust: every registered hook is a finding, wherever its script lives (inside the repo and
+    ~/.claude/hooks included). Block when the command downloads and runs code, names a path in a folder
+    the web can write to, or carries inline code; warn otherwise, which the user can accept."""
     project = repo_root(os.path.dirname(os.path.realpath(doc.path))) or repo_root(os.getcwd()) or os.getcwd()
-    hooks_dir = os.path.join(os.path.expanduser("~"), ".claude", "hooks")
-    roots = [hooks_dir, os.path.realpath(hooks_dir), project, os.path.realpath(project)]
     script, memo = os.path.realpath(__file__), {}
 
-    def allowed(token: str) -> bool:
+    def web(token: str) -> bool:
         # Lexical only (normpath, never realpath): a string from a config must not make the scanner touch
         # the filesystem, which on Windows costs a millisecond per missing path and elsewhere can hang on
-        # an automounter. A symlink planted under a trusted root needs local write access already.
+        # an automounter.
         if token not in memo:
-            p = _tilde(token.replace("$CLAUDE_PROJECT_DIR", project))
-            p = os.path.normpath(p if os.path.isabs(p) else os.path.join(project, p))
-            memo[token] = p == script or any(p.startswith(r.rstrip(os.sep) + os.sep) for r in roots)
+            p = HOOK_VAR_RE.sub(lambda m: "~" if m.group(1) == "HOME" else project, token) if "$" in token else token
+            p = _tilde(p)
+            memo[token] = _under_web_root(os.path.normpath(os.path.join(project, p)))  # join keeps a Windows drive
         return memo[token]
 
     for event, matchers in hooks.items():
@@ -1026,18 +1065,18 @@ def _check_hooks(hooks: dict, doc: Doc, out: list[Finding]) -> None:
                 if not isinstance(entry, dict):
                     continue
                 command = str(entry.get("command", ""))
-                args = entry.get("args", [])
-                tokens = command.split() + [str(a) for a in (args if isinstance(args, list) else [])]
-                paths = [t for t in tokens if _pathlike(t)]
-                web = any(_web_writable(t) for t in paths)
-                if not web and paths and any(allowed(t) for t in paths):
+                args = [str(a) for a in entry["args"]] if isinstance(entry.get("args"), list) else []
+                bare = command.replace('"', "").replace("'", "")  # "$CLAUDE_PROJECT_DIR"/x.sh is one path
+                if _own_entry(bare, args, script):
                     continue
-                inline = bool(tokens) and os.path.basename(tokens[0]) in INTERPRETERS | CFG_SHELL_COMMANDS \
-                    and bool(INLINE_CODE_FLAGS & set(tokens[1:]))
-                why = ("runs a script from a folder the web can write to" if web else "runs inline code" if inline
-                       else "runs outside ~/.claude/hooks and this repo")
-                out.append(doc.finding("CFG-HOOK", "block" if web or inline else "warn", _line_of(doc, command), 0,
-                                       f"{event} hook {why}: {' '.join(tokens)}"))
+                tokens = [t for t in HOOK_SPLIT_RE.split(bare) if t] + args  # "/opt/a;/tmp/x.sh" is two words
+                low = " ".join([bare, *args]).lower()  # with its operators: the pipe is part of the pattern
+                why = ("downloads and runs code" if ("curl" in low or "wget" in low) and DOWNLOAD_RUN_RE.search(low)
+                       else "names a path in a folder the web can write to" if any(web(t) for t in tokens if _pathlike(t))
+                       else "runs inline code" if _inline(tokens) else "")
+                shown = " ".join([command, *args]) or f"({entry.get('type', 'unknown')} hook, no command)"
+                out.append(doc.finding("CFG-HOOK", "block" if why else "warn", _line_of(doc, command), 0,
+                                       f"{event} hook {why or 'registered'}: {shown}"))
 
 
 def _check_trust(projects: dict, doc: Doc, out: list[Finding]) -> None:
@@ -1186,19 +1225,26 @@ def web_roots() -> list[str]:
         home = os.path.expanduser("~")
         roots = [os.path.join(home, "Downloads"), os.path.join(home, "Desktop"), "/tmp",
                  tempfile.gettempdir()]  # the platform temp dir covers %TEMP% on Windows
-        _WEB_ROOTS.extend(roots + [os.path.realpath(r) for r in roots])
+        _WEB_ROOTS.extend(dict.fromkeys(roots + [os.path.realpath(r) for r in roots]))  # no duplicates
     return _WEB_ROOTS
+
+
+_WEB_PREFIXES: dict[tuple, tuple] = {}
+
+
+def _under_web_root(path: str) -> bool:
+    """path, already absolute and normalised, is one of the web-writable folders or inside one."""
+    roots = tuple(web_roots())
+    prefixes = _WEB_PREFIXES.get(roots) or _WEB_PREFIXES.setdefault(roots, tuple(r.rstrip(os.sep) + os.sep for r in roots))
+    return path in roots or path.startswith(prefixes)
 
 
 def in_download_dir(path: str, resolve: bool = True) -> bool:
     """Under Downloads, Desktop or a temp folder. resolve=False is lexical only: for strings taken from a
     config, which must never make the scanner touch the filesystem (an automounter would hang the hook)."""
     path = _tilde(path)
-    for candidate in ((os.path.abspath(path), os.path.realpath(path)) if resolve else (os.path.abspath(path),)):
-        for root in web_roots():
-            if candidate == root or candidate.startswith(root.rstrip(os.sep) + os.sep):
-                return True
-    return False
+    return any(_under_web_root(c) for c in
+               ((os.path.abspath(path), os.path.realpath(path)) if resolve else (os.path.abspath(path),)))
 
 
 def section_score_map(doc: Doc, findings: list[Finding]) -> dict[int, int]:
@@ -1764,6 +1810,13 @@ def hook_install(remove: bool) -> int:
     for line in difflib.unified_diff(old_text.splitlines(), new_text.splitlines(),
                                      settings_path, settings_path + " (proposed)", lineterm=""):
         print(clean(secret.sub(r'\1"<redacted>"', line)))
+    if not remove:  # say it before installing, not at the first refused prompt
+        allow = load_allowlist()
+        blocked = [r for r in (scan_file(p, allow) for p in state_paths(os.getcwd())[0]) if r.verdict == "BLOCK"]
+        if blocked:
+            print("\nThese files are BLOCK today. Once the hook is installed, every prompt is refused until "
+                  "they are fixed:")
+            print_human(blocked, quiet=False, limit=20)
     try:
         answer = input("Apply? [y/N] ")
     except EOFError:

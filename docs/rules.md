@@ -175,11 +175,16 @@ true, `approval_policy` set to `never`, or `sandbox_mode` set to its full-access
 
 ## Config checks: hooks, project servers, trust, parsing (CFG-HOOK, CFG-MCP-ALL, CFG-TRUST-DL, CFG-UNPARSEABLE)
 
-- `CFG-HOOK`: a `hooks` entry none of whose path-like tokens resolves under `~/.claude/hooks/`,
-  the file's own repository (`$CLAUDE_PROJECT_DIR` and relative paths resolve there) or this
-  script's own path; a bare program name is not a location. Warn. Block when a path sits under
-  a folder the web can write to (Downloads, Desktop, temp), or when the program is a shell or an
-  interpreter given an inline-code flag.
+- `CFG-HOOK`: every `hooks` entry, wherever its script lives: inside the repository and under
+  `~/.claude/hooks/` included, because where a script lives earns it nothing. Warn, which you
+  can accept. Block, which you cannot, when the command downloads and runs code (the
+  pipe-to-shell forms of the execution section), names a path under a folder the web can write
+  to (Downloads, Desktop, temp; `~`, `$HOME`, the project variables and relative paths are
+  resolved first), or carries inline code anywhere in the command: a shell given its command
+  flag, alone or in a cluster; an interpreter or the macOS script runner given an inline-code
+  flag; PowerShell given a command or encoded command; the Windows command processor given its
+  run switch. The only entry not reported is this script's own, exactly as `hook --install`
+  writes it.
 - `CFG-MCP-ALL`: `enableAllProjectMcpServers` set to true. Warn.
 - `CFG-TRUST-DL`: a `~/.claude.json` project entry with the trust dialog accepted for a folder
   under `~/Downloads`, `~/Desktop`, or the home folder itself. Warn.

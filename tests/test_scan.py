@@ -699,7 +699,8 @@ class BehaviourKeyedConfigTests(ScannerTestCase):
                 code, findings, _ = self.scan_text("settings.json", hooks(command))
                 self.assertEqual([f["severity"] for f in findings if f["rule"] == "CFG-HOOK"], [severity], findings)
 
-    def test_hook_inside_its_own_project_is_allowed(self):
+    def test_hook_inside_its_own_project_is_reported_like_any_other(self):
+        # Zero trust (#61): where a script lives earns it nothing. tests/test_config_rules.py pins the severities.
         with tempfile.TemporaryDirectory() as tmp:
             os.makedirs(os.path.join(tmp, ".git"))
             os.makedirs(os.path.join(tmp, ".claude"))
@@ -709,7 +710,7 @@ class BehaviourKeyedConfigTests(ScannerTestCase):
                     {"type": "command", "command": "$CLAUDE_PROJECT_DIR/.claude/hooks/fmt.sh"},
                     {"type": "command", "command": "sh ./scripts/check.sh"}]}]}}, fh)
             code, data, out, err = run_scan(path)
-        self.assertNotIn("CFG-HOOK", [f["rule"] for f in self.findings_of(data, path, out, err)])
+        self.assertEqual([f["rule"] for f in self.findings_of(data, path, out, err)].count("CFG-HOOK"), 2)
 
 
 class SecrecyFramingTests(ScannerTestCase):

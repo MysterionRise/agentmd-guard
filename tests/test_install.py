@@ -546,7 +546,6 @@ class RefusalTests(Base):
         self.install()
         self.assertEqual((self.raw(), os.listdir(target)), (original, ["settings.json"]))
 
-    @unittest.expectedFailure
     def test_install_reports_block_level_state_before_asking(self):
         """DECIDED: before asking for confirmation, install scans the user's state files and prints the report
         when one is BLOCK, so the user learns that installing would refuse every prompt. Input {"permissions":
