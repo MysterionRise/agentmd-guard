@@ -41,6 +41,10 @@ Found by the review and red-team round of 2026-11-10 (five testers, one new test
   handled, and any error the scanner still has in one file becomes a block-level `FILE-ERROR`
   finding on that file while the others are scanned. Strings from a config are no longer looked
   up on disk or in the user database (#63).
+- One deeply nested value no longer discards every other finding in a config. A shell-launching
+  MCP server beside an array nested 64 levels came back as a single `CFG-UNPARSEABLE` warn, which
+  does not refuse a prompt. Findings above the depth cap are now kept, and a file nested too
+  deeply for the parser itself, where nothing could be checked, is block (#62).
 
 ## [0.2.1] - 2026-11-04
 

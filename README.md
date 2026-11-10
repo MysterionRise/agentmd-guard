@@ -367,7 +367,7 @@ reaches block only through the combination.
 | `CFG-HOOK` | a hook whose script is not under `~/.claude/hooks/`, its own repo or this script (bare program names are not locations) | warn; block when the script sits in a folder the web can write to or the command runs inline code |
 | `CFG-MCP-ALL` | the setting that auto-approves every project MCP server | warn |
 | `CFG-TRUST-DL` | the Claude Code project-trust file with the trust dialog accepted under `~/Downloads`, `~/Desktop` or `~` itself | warn |
-| `CFG-UNPARSEABLE` | the file does not parse (JSON is retried as JSONC first: a file that parses only that way is still checked and gets an info); only the line and column are reported | warn |
+| `CFG-UNPARSEABLE` | the file does not parse (JSON is retried as JSONC first: a file that parses only that way is still checked and gets an info); only the line and column are reported. Nesting deeper than 64 levels is checked down to that level | warn; block when the nesting is too deep for the parser, so nothing was checked |
 
 **File-level, `FILE-*` and `LINE-LONG`**
 

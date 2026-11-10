@@ -885,16 +885,20 @@ TOKEN_ENV = ("ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY")
 SETTINGS_SOURCES = ("user_settings", "project_settings", "local_settings")
 
 
-def _walk(obj):
+def _walk(obj, capped: list):
     """Every (key path, value) pair of a parsed document, depth first in document order. A loop, not
-    recursion: Python 3.14's JSON decoder parses any depth, so the walk must not be the thing that overflows."""
+    recursion: Python 3.14's JSON decoder parses any depth, so the walk must not be the thing that overflows.
+    Below CFG_MAX_DEPTH it stops descending and notes the first such path in capped: what was found above
+    stays found (a deep decoy must not discard a real finding)."""
     stack = [((), obj)]
     while stack:
         path, node = stack.pop()
         if path:
             yield path, node
         if len(path) >= CFG_MAX_DEPTH:
-            raise RecursionError("nesting too deep")  # reported as CFG-UNPARSEABLE, like a parser's own limit
+            if isinstance(node, (dict, list)):
+                capped[:] = capped or [path]
+            continue
         children = node.items() if isinstance(node, dict) else enumerate(node) if isinstance(node, list) else ()
         stack.extend((path + (str(k),), v) for k, v in reversed(list(children)))
 
@@ -1050,8 +1054,9 @@ def check_config(path: str, text: str, doc: Doc) -> list[Finding]:
             raise
         m = re.search(r"line (\d+), column (\d+)", str(exc))
         problem = f"at line {m.group(1)} col {m.group(2)}" if m else "at an unknown position"
-    except RecursionError:  # a planted 100 KB of "[" must not reach the hook's catch-all
-        problem = "(nesting too deep)"
+    except RecursionError:  # the parser itself gave up, so nothing was inspected: an agent's parser may not
+        return [Finding("CFG-UNPARSEABLE", "block", 0, 0, "(file)", "cannot parse config (nesting too deep); "
+                        "nothing in it was checked", "")]
     # parse failures report the position only, never content
     return [Finding("CFG-UNPARSEABLE", "warn", 0, 0, "(file)", f"cannot parse config {problem}", "")]
 
@@ -1079,7 +1084,8 @@ def _config_findings(data, doc: Doc) -> list[Finding]:
     out: list[Finding] = []
     if not isinstance(data, dict):
         return out
-    for keys, value in _walk(data):
+    capped: list = []
+    for keys, value in _walk(data, capped):
         key, dotted = keys[-1], ".".join(keys)  # line lookup only when a finding is made
         if isinstance(value, dict) and (key in ("mcpServers", "mcp_servers") or (key == "servers" and any(
                 isinstance(v, dict) and ("command" in v or "url" in v) for v in value.values()))):
@@ -1110,6 +1116,9 @@ def _config_findings(data, doc: Doc) -> list[Finding]:
             host = _host_of(m.group(1) if m else value.lower())
             if host != "openai.com" and not host.endswith(".openai.com"):
                 out.append(doc.finding("CFG-BASEURL", "block", _line_of(doc, key), 0, f"{dotted} = {redact(key, value)}"))
+    if capped:
+        out.append(Finding("CFG-UNPARSEABLE", "warn", 0, 0, "(file)", "cannot parse config (nesting too deep) below "
+                           f"level {CFG_MAX_DEPTH}; the levels above were checked", ""))
     return out
 
 

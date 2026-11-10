@@ -462,20 +462,21 @@ class StateTests(ScannerTestCase):
 
 
 class DeepNestingTests(ScannerTestCase):
-    """A config nested past the recursion limit is CFG-UNPARSEABLE, never a traceback: exit 1 would read
-    as WARN to a CI consumer, and the hook's catch-all would block every prompt."""
+    """A config nested past the recursion limit is CFG-UNPARSEABLE, never a traceback. When the parser
+    itself gives up nothing was checked, so the finding is block; when the document parses and only the
+    walk's depth cap is reached, the levels above were checked and it is warn (#62)."""
 
     def test_deep_json_and_toml_are_unparseable_not_crashes(self):
         # 3.11's JSON decoder raises RecursionError at depth ~1000; 3.14's parses any depth and then fails
         # on the missing closers or, for a valid document, hands the walk a 100k-deep dict. Every case is
-        # one CFG-UNPARSEABLE warn (or, for the valid document on 3.14, a normal CLEAN scan), never a crash.
+        # one CFG-UNPARSEABLE finding, never a crash: block where the parser raised RecursionError, warn else.
         for name, payload in (("deep.json", b"[" * 100_000),
                               ("deep_dict.json", b'{"a":' * 100_000 + b"1" + b"}" * 100_000),
                               ("deep.toml", b"x = " + b"{a = " * 5000 + b"1" + b"}" * 5000 + b"\n")):
             with self.subTest(name=name):
                 code, findings, data = self.scan_text(name, payload.decode("ascii"))
-                self.assertIn(code, (0, 1))
-                self.assertEqual([f["rule"] for f in findings if f["rule"] != "CFG-UNPARSEABLE"], [])
+                self.assertEqual([f["rule"] for f in findings], ["CFG-UNPARSEABLE"])
+                self.assertEqual(code, {"warn": 1, "block": 2}[findings[0]["severity"]])
                 for f in findings:
                     self.assertTrue(f["reason"].startswith("cannot parse config"), f)
                 if name == "deep_dict.json":  # valid JSON: the walk's own depth cap reports it on every Python

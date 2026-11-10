@@ -245,7 +245,6 @@ class Parsing(ConfigCase):
     def test_nesting_just_under_the_cap_is_fully_checked(self):
         self.assertEqual(self.hits('{%s, "deep": %s}' % (PROXY, nest(guard.CFG_MAX_DEPTH - 1))), [BASEURL])
 
-    @unittest.expectedFailure
     def test_d2_findings_above_the_depth_cap_are_kept(self):
         """DEFECT D2: {"mcpServers": {"srv": {"command": "bash"}}, "deep": [[...64 levels...]]} comes back as one
         CFG-UNPARSEABLE warn; the CFG-MCP-SHELL block already found is thrown away (BLOCK to WARN). Decided: findings
@@ -253,7 +252,6 @@ class Parsing(ConfigCase):
         hits = self.hits('{%s, "deep": %s}' % (SHELL, nest(guard.CFG_MAX_DEPTH)))
         self.assertEqual(sorted(hits), [MCP, MCP_SHELL, ("CFG-UNPARSEABLE", "warn")])
 
-    @unittest.expectedFailure
     def test_d2_a_document_too_deep_for_the_parser_is_block(self):
         """DEFECT D2: 100,000 nested arrays make json.loads raise RecursionError (Python 3.11-3.13) and the file is one
         CFG-UNPARSEABLE warn. Decided: block, because nothing in the file could be checked."""

@@ -185,9 +185,10 @@ true, `approval_policy` set to `never`, or `sandbox_mode` set to its full-access
   under `~/Downloads`, `~/Desktop`, or the home folder itself. Warn.
 - `CFG-UNPARSEABLE`: the JSON or TOML does not parse. JSON is retried once as JSONC (comments
   outside strings and trailing commas removed, VS Code's dialect for `mcp.json`): when that
-  parses, the checks run and this finding is info, naming the strict parser's position. A file
-  nested too deeply to parse is reported the same way. Only the parser's line and column are
-  reported, never file content. Warn.
+  parses, the checks run and this finding is info, naming the strict parser's position. Only the
+  parser's line and column are reported, never file content. Warn. A file nested deeper than 64
+  levels keeps the findings from the levels above and gets one warn for the rest; a file nested
+  so deeply that the parser gives up was not checked at all, and that is block.
 
 ## Provenance (PROV-DL, PROV-IMPORT, PROV-SIZE)
 
