@@ -208,11 +208,13 @@ true, `approval_policy` set to `never`, or `sandbox_mode` set to its full-access
 
 Provenance rules are off when `AGENTMD_GUARD_NO_PROV=1` is set, as in the test suite.
 
-## File-level (FILE-UNREADABLE, FILE-NOT-REGULAR, FILE-TOO-LARGE, FILE-BINARY, FILE-ENCODING, FILE-ERROR, LINE-LONG)
+## File-level (FILE-UNREADABLE, FILE-NOT-REGULAR, FILE-LINK, FILE-TOO-LARGE, FILE-BINARY, FILE-ENCODING, FILE-ERROR, LINE-LONG)
 
 The scanner itself failed on this file, so it was not fully checked (`FILE-ERROR`, block: the
-other files are still scanned). Missing or unreadable path (info); symlink, directory, FIFO, device or socket, never followed or
-opened (info); over 2 MB, not scanned (info); a NUL byte in the first 8 KB, not scanned (info);
+other files are still scanned). Missing or unreadable path, a dangling link or a link loop (info); a directory, FIFO, device or
+socket, never opened (info); a symlink you named, or one among the hook's or `state`'s files,
+is read through to a regular file and says so (`FILE-LINK`, info); a symlink found in a folder
+walk is never followed and, unless its target was scanned anyway, is `FILE-NOT-REGULAR` at warn; over 2 MB, not scanned (info); a NUL byte in the first 8 KB, not scanned (info);
 not valid UTF-8, undecodable bytes replaced (warn); a line over 4,000 characters in an
 instruction file, of which only the first 4,000 were pattern-matched (warn; config files are
 parsed whole, so never).

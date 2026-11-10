@@ -520,7 +520,6 @@ class RefusalTests(Base):
         self.assertEqual((os.readlink(self.settings), os.listdir(os.path.dirname(target))), (target, []))
 
     @unittest.skipUnless(POSIX, "symlinks need no privilege on POSIX only")
-    @unittest.expectedFailure
     def test_symlink_refusal_names_the_target_and_prints_the_entries_to_paste(self):
         """DECIDED: a symlinked ~/.claude/settings.json stays refused, and the refusal names the file the link
         resolves to and prints the hook entries so the user can paste them there. Now: one line, "not a
@@ -532,7 +531,6 @@ class RefusalTests(Base):
             self.assertIn(needle, proc.stdout + proc.stderr)
 
     @unittest.skipUnless(POSIX, "symlinks need no privilege on POSIX only")
-    @unittest.expectedFailure
     def test_symlinked_claude_directory_is_not_written_through(self):
         """DEFECT: wrong-write. Input: ~/.claude is a symlink to a dotfiles folder holding a regular
         settings.json, install, y. Now: the backup and the new file are created inside the link's target.

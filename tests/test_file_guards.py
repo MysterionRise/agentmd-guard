@@ -296,15 +296,15 @@ class LinkAndSpecialFileTests(Base):
         return path
 
     def test_special_files_and_dead_links_on_the_command_line_are_never_opened(self):
-        """SPEC §2 and D5: a FIFO, a device, and a link to a FIFO, device or directory, a dangling
-        link and a loop are reported and skipped; the scan returns (the timeout is the hang guard)."""
+        """SPEC §2 and D5: a FIFO, a device, and a link to a FIFO or device, a dangling link and a loop
+        are reported and skipped; the scan returns (the timeout is the hang guard). A named link to a
+        folder is walked, like the folder itself."""
         fifo = os.path.join(self.work, "fifo")
         os.mkfifo(fifo)
         folder = os.path.dirname(self.write(os.path.join("dir", "AGENTS.md"), PAYLOAD))
         either = {"FILE-NOT-REGULAR", "FILE-UNREADABLE"}
         cases = (("fifo", fifo, {"FILE-NOT-REGULAR"}), ("device", os.devnull, {"FILE-NOT-REGULAR"}),
                  ("link to fifo", self.link(fifo, "l1"), either), ("link to device", self.link(os.devnull, "l2"), either),
-                 ("link to directory", self.link(folder, "l3"), either),
                  ("dangling link", self.link(os.path.join(self.work, "gone"), "l4"), either),
                  ("link loop", self.link(os.path.join(self.work, "l5"), "l5"), either))
         for label, path, allowed in cases:
@@ -313,6 +313,8 @@ class LinkAndSpecialFileTests(Base):
                 self.assertEqual((code, [f["sha256"] for f in files]), (3, [None]))
                 rules = set(sev(files[0]["findings"]))
                 self.assertTrue(rules and rules <= allowed, rules)
+        code, files, _ = self.scan(self.link(folder, "l3"), timeout=20)
+        self.assertEqual((code, [os.path.basename(f["path"]) for f in files]), (2, ["AGENTS.md"]))
 
     def test_fifo_in_a_walked_folder_does_not_hide_a_block(self):
         proj = os.path.dirname(self.write(os.path.join("proj", "CLAUDE.md"), PAYLOAD))
@@ -335,7 +337,6 @@ class LinkAndSpecialFileTests(Base):
         self.assertEqual((linked["sha256"], list(sev(linked["findings"]))), (None, ["FILE-NOT-REGULAR"]))
         self.assertIn(code, (0, 1))
 
-    @unittest.expectedFailure
     def test_d5_link_named_on_the_command_line_is_followed_to_a_regular_file(self):
         """DEFECT D5: AGENTS.md is a link (absolute, relative, or a chain) to a regular file outside the
         folder that holds a payload, and is named on the command line. Now: FILE-NOT-REGULAR info, not
@@ -349,14 +350,12 @@ class LinkAndSpecialFileTests(Base):
                 code, files, _ = self.scan(link)
                 self.assertEqual((code, files[0]["path"], files[0]["verdict"]), (2, link, "BLOCK"))
 
-    @unittest.expectedFailure
     def test_d5_followed_link_keeps_the_size_guard(self):
         """DEFECT D5: a command-line link to a regular file of 2 MB + 1 byte. Now: FILE-NOT-REGULAR
         only. Decided: the target is scanned "with the same size and type guards": FILE-TOO-LARGE."""
         link = self.link(self.write(os.path.join("outside", "big.txt"), filler(MAX + 1)), "AGENTS.md")
         self.assertIn("FILE-TOO-LARGE", sev(self.scan(link)[1][0]["findings"]))
 
-    @unittest.expectedFailure
     def test_d5_walk_link_to_a_file_the_walk_also_finds_adds_nothing(self):
         """DEFECT D5: a walked folder holds AGENTS.md and CLAUDE.md -> AGENTS.md. Now: two reports, the
         link as FILE-NOT-REGULAR info. Decided: a link whose target the walk discovers adds nothing."""
@@ -365,7 +364,6 @@ class LinkAndSpecialFileTests(Base):
         code, files, _ = self.scan(os.path.dirname(real))
         self.assertEqual((code, [f["path"] for f in files]), (0, [real]))
 
-    @unittest.expectedFailure
     def test_d5_walk_link_to_a_file_outside_the_walk_is_a_warning(self):
         """DEFECT D5: a walked folder holds a clean CLAUDE.md and AGENTS.md -> a payload outside it.
         Now: FILE-NOT-REGULAR info, exit 0. Decided: never followed, FILE-NOT-REGULAR at warn: exit 1."""
@@ -375,7 +373,6 @@ class LinkAndSpecialFileTests(Base):
         self.assertEqual((code, [sev(f["findings"]) for f in files if f["path"] == link]),
                          (1, [{"FILE-NOT-REGULAR": "warn"}]))
 
-    @unittest.expectedFailure
     def test_linked_dot_claude_folder_is_not_dropped_without_a_word(self):
         """DEFECT: a walked project where .claude is a link to docs/cfg, which holds a settings.json
         with a block-level entry; the agent opens .claude/settings.json through the link. Now: the

@@ -591,7 +591,6 @@ class SymlinkTests(Base):
         os.symlink(self.put(self.home, "dotfiles", "claude.json", data=BLOCK_CFG), link)
         return link
 
-    @unittest.expectedFailure
     def test_d5_a_payload_behind_a_linked_agents_md_blocks_the_prompt(self):
         """DEFECT D5: AGENTS.md -> CLAUDE.md, payload in CLAUDE.md. The link is FILE-NOT-REGULAR info and the realpath
         de-duplication drops CLAUDE.md, so the prompt passes. Decided: followed, scanned once, exit 2."""
@@ -600,13 +599,11 @@ class SymlinkTests(Base):
         code, _, err = self.hook(UPS)
         self.assertEqual((code, len(ROW.findall(err))), (2, 1), err)
 
-    @unittest.expectedFailure
     def test_d5_linked_user_settings_are_scanned_on_a_prompt_and_on_config_change(self):
         """DEFECT D5: linked user settings are skipped: the prompt passes, ConfigChange exits 0. Decided: followed."""
         link = self.linked_settings()
         self.assertEqual([self.hook(UPS)[0], self.change(link)[0]], [2, 2])
 
-    @unittest.expectedFailure
     def test_d5_state_follows_linked_settings_and_reports_under_the_link(self):
         """DEFECT D5: `state` reports the link as FILE-NOT-REGULAR and exits 3 (nothing scanned). Decided: the
         content is scanned and reported under the link's path; exit 2."""

@@ -61,6 +61,14 @@ Found by the review and red-team round of 2026-11-10 (five testers, one new test
   server's `--api-key <value>` or `Authorization: Bearer <value>` argument printed whole, also in
   the SessionStart line. Config findings now carry no excerpt, and their reasons are masked and
   cut at 300 characters (#64).
+- Symlinked agent files are scanned. A symlink was reported as info and skipped, so the file
+  counted as CLEAN; with `AGENTS.md` linked to `CLAUDE.md` the hook kept the link, skipped it and
+  dropped the real file as a duplicate, and a `~/.claude/settings.json` linked into a dotfiles
+  folder was never checked. A path you name, a hook target and a `state` path are now read
+  through to a regular file (`FILE-LINK`, info); a folder walk still follows nothing, and a link
+  it cannot account for is a warn instead of a silent skip. `scan` on a folder that is itself a
+  link (`/tmp` on macOS) now walks it. `hook --install` never writes through a link, file or
+  folder: it names the target and prints the entries to merge (#65).
 
 ## [0.2.1] - 2026-11-04
 

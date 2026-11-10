@@ -13,7 +13,8 @@ payloads or working bypasses in public issues.
 ## In scope
 
 - The scanner executing, importing or evaluating anything derived from a scanned file;
-  any network access; following a symlink; writing anywhere except
+  any network access; reading a FIFO, device or socket, or following a symlink during a
+  folder walk; writing through a symlink; writing anywhere except
   `~/.claude/settings.json` through `hook --install` after an explicit confirmation.
 - Output that lets a scanned file hide text from the reader or inject terminal escapes
   (every printed string renders invisible characters as `U+XXXX`).

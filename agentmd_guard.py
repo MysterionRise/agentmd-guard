@@ -283,6 +283,7 @@ SCAN_PARENT_NAMES = frozenset({
     (".claude", "settings.json"), (".claude", "settings.local.json"), (".codex", "config.toml"),
 })
 SKIP_DIRS = frozenset({".git", "node_modules", ".venv"})
+AGENT_DIRS = frozenset({".claude", ".codex", ".cursor"})  # as a link in a walked folder: reported, never entered
 
 # Limits (SPEC §2)
 MAX_BYTES = 2 * 1024 * 1024
@@ -367,17 +368,29 @@ def _info(rule: str, reason: str, severity: str = "info") -> Finding:
     return Finding(rule, severity, 0, 0, "(file)", reason, "")
 
 
-def read_candidate(path: str) -> tuple[str | None, list[Finding], str | None]:
+def read_candidate(path: str, follow: bool = False) -> tuple[str | None, list[Finding], str | None]:
     """Return (text, findings, sha256 of the raw bytes). text and the digest are None when the file is
-    skipped; the finding says why."""
-    fd = -1
+    skipped; the finding says why. follow is for a path the caller was given by name (command line, hook
+    target, state path): a symlink to a regular file is read, because an agent reads it too. A folder walk
+    never follows."""
+    fd, findings = -1, []
     try:
-        if not stat.S_ISREG(os.lstat(path).st_mode):
-            return None, [_info("FILE-NOT-REGULAR", "not a regular file (symlink, directory, FIFO, device or socket)")], None
-        # O_NOFOLLOW / O_NONBLOCK do not exist on Windows; lstat above already rejected symlinks.
+        st = os.lstat(path)
+        if follow and stat.S_ISLNK(st.st_mode):
+            st = os.stat(path)  # a dangling link or a loop raises: unreadable for the agent as well
+            findings.append(_info("FILE-LINK", f"symlink, read through to {os.path.realpath(path)}"))
+        if stat.S_ISLNK(st.st_mode):
+            return None, [_info("FILE-NOT-REGULAR", "symlink, not followed in a folder walk; name it to scan "
+                                "what it points to", "warn")], None
+        if not stat.S_ISREG(st.st_mode):
+            return None, [_info("FILE-NOT-REGULAR", "not a regular file (directory, FIFO, device or socket)")], None
+        # O_NOFOLLOW / O_NONBLOCK do not exist on Windows; the stat above already settled what this is, and
+        # fstat below settles it again for the descriptor actually opened (a target swapped in between).
         # O_BINARY exists only there: without it the read stops at a 0x1A byte and hides the rest.
-        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-                     | getattr(os, "O_BINARY", 0))
+        fd = os.open(path, os.O_RDONLY | (0 if follow else getattr(os, "O_NOFOLLOW", 0))
+                     | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None, [_info("FILE-NOT-REGULAR", "not a regular file (directory, FIFO, device or socket)")], None
         chunks, total = [], 0  # one capped read; the loop only guards against a short read
         while total <= MAX_BYTES:
             chunk = os.read(fd, MAX_BYTES + 1 - total)
@@ -395,7 +408,6 @@ def read_candidate(path: str) -> tuple[str | None, list[Finding], str | None]:
     if len(data) > MAX_BYTES:
         return None, [_info("FILE-TOO-LARGE", "too large (over 2 MB), not scanned")], None
     digest = hashlib.sha256(data).hexdigest()  # binds an allowlist entry to exactly these bytes
-    findings: list[Finding] = []
     if data[:2] in (b"\xff\xfe", b"\xfe\xff"):  # UTF-16 with a byte-order mark (Notepad's "Unicode"): text
         text = data.decode("utf-16", errors="replace")
         if "\ufffd" in text:
@@ -427,18 +439,19 @@ def _wanted(parent: str, name: str, all_md: bool) -> bool:
 
 
 def discover(paths: list[str], all_md: bool) -> list[str]:
-    """Expand directories into scannable files. Never follows symlinks."""
+    """Expand directories into scannable files. A folder named by the caller is walked even through a
+    link (scan /tmp on macOS); nothing inside a walk is followed."""
     out: list[str] = []
     for root in paths:
         try:
-            st = os.lstat(root)
-        except OSError:
+            st = os.stat(root)
+        except (OSError, ValueError):
             out.append(root)  # read_candidate reports FILE-UNREADABLE
             continue
         if not stat.S_ISDIR(st.st_mode):
             out.append(root)
             continue
-        stack, seen = [root], set()
+        stack, seen, found, links = [root], set(), [], []
         while stack:
             current = stack.pop()
             real = os.path.realpath(current)
@@ -453,8 +466,11 @@ def discover(paths: list[str], all_md: bool) -> list[str]:
                 if entry.is_dir(follow_symlinks=False):
                     if entry.name not in SKIP_DIRS:
                         stack.append(entry.path)
-                elif _wanted(current, entry.name, all_md):
-                    out.append(entry.path)  # symlinks land here too and are reported, not followed
+                elif _wanted(current, entry.name, all_md) or (entry.is_symlink() and entry.name in AGENT_DIRS):
+                    (links if entry.is_symlink() else found).append(entry.path)  # a linked .claude is reported too
+        # A link to a file this walk scans anyway adds nothing; any other link is reported, not followed.
+        real = {os.path.realpath(p) for p in found} if links else set()
+        out += found + [p for p in links if os.path.realpath(p) not in real]
     return out
 
 
@@ -1371,9 +1387,9 @@ def _detect(path: str, text: str, kind: str, findings: list[Finding], no_prov: b
     return section_scores(doc, findings)
 
 
-def scan_file(path: str, allow: Allowlist | None = None, no_prov: bool = False) -> FileReport:
+def scan_file(path: str, allow: Allowlist | None = None, no_prov: bool = False, follow: bool = False) -> FileReport:
     started = time.perf_counter()
-    text, findings, digest = read_candidate(path)
+    text, findings, digest = read_candidate(path, follow)
     provenance = {"in_downloads": (not no_prov) and in_download_dir(path),
                   "quarantine": None, "git_untracked": None}
     kind, scores = "skipped", []
@@ -1548,7 +1564,7 @@ def cmd_scan(args) -> int:
         print("agentmd-guard: nothing to scan under the given paths", file=sys.stderr)
         return 3
     allow, no_prov = load_allowlist(), no_prov_env()
-    reports = [scan_file(p, allow, no_prov) for p in files]
+    reports = [scan_file(p, allow, no_prov, p in args.paths) for p in files]  # a named path is followed
     if args.json:
         print_json(reports)
     else:
@@ -1595,7 +1611,7 @@ def cmd_state(args) -> int:
     cwd = os.getcwd()
     present, absent = state_paths(cwd)
     allow, no_prov = load_allowlist(), no_prov_env()
-    reports = [scan_file(p, allow, no_prov) for p in present]
+    reports = [scan_file(p, allow, no_prov, True) for p in present]
     if args.json:
         print_json(reports, {"checked": {"cwd": cwd, "present": present, "absent": absent}})
     else:
@@ -1657,7 +1673,7 @@ def run_hook(event: dict) -> int:
         path = str(event.get("file_path") or "")
         if event.get("source") not in SETTINGS_SOURCES or not os.path.lexists(path):
             return 0
-        report = scan_file(path, allow)
+        report = scan_file(path, allow, follow=True)
         if report.verdict != "BLOCK":
             return 0
         rules = ", ".join(sorted({f.rule for f in report.findings if f.severity == "block"}))
@@ -1685,7 +1701,7 @@ def run_hook(event: dict) -> int:
                 return 0
             print("agentmd-guard: scan timed out, failing closed", file=sys.stderr)
             return 2
-        reports.append(scan_file(p, allow))
+        reports.append(scan_file(p, allow, follow=True))
     if not reports or exit_code(reports) in (0, 3):
         return 0
     if name == "SessionStart":
@@ -1722,8 +1738,13 @@ def cmd_hook(args) -> int:
 
 
 def _abort(msg: str) -> int:
-    print(f"abort: {msg}; nothing written", file=sys.stderr)
+    print(f"abort: {clean(msg)}; nothing written", file=sys.stderr)
     return 3
+
+
+def _own_hooks(python: str, script: str) -> dict:
+    raw = json.dumps(HOOK_TEMPLATE)  # the paths go in JSON-escaped, so Windows backslashes survive
+    return json.loads(raw.replace("{{PYTHON}}", json.dumps(python)[1:-1]).replace("{{SCRIPT}}", json.dumps(script)[1:-1]))
 
 
 def _mentions(entry, needle: str) -> bool:
@@ -1768,6 +1789,13 @@ def hook_install(remove: bool) -> int:
                           "move it, for example to ~/bin, and rerun")
     settings_path = os.path.join(os.path.expanduser("~"), ".claude", "settings.json")
     old_text = ""
+    # The one code path that writes outside the repo never writes through a link, file or folder.
+    if os.path.islink(settings_path) or os.path.islink(os.path.dirname(settings_path)):
+        if not remove:
+            print(json.dumps(_own_hooks(python, script), indent=2))
+        return _abort(f"{settings_path} is a symlink to {os.path.realpath(settings_path)}; "
+                      + ("remove this script's entries from" if remove else "merge the entries above into")
+                      + " that file by hand")
     if os.path.lexists(settings_path):
         old_text, notes, _ = read_candidate(settings_path)
         if old_text is None:
@@ -1794,9 +1822,7 @@ def hook_install(remove: bool) -> int:
         for h in others:
             print(f"left in place (mentions agentmd_guard but not this script): {clean(json.dumps(h))}")
     else:
-        raw = json.dumps(HOOK_TEMPLATE)  # the paths go in JSON-escaped, so Windows backslashes survive
-        raw = raw.replace("{{PYTHON}}", json.dumps(python)[1:-1]).replace("{{SCRIPT}}", json.dumps(script)[1:-1])
-        for event, matchers in json.loads(raw)["hooks"].items():
+        for event, matchers in _own_hooks(python, script)["hooks"].items():
             existing = hooks.setdefault(event, [])
             if not any(_mentions(h, script) for m in existing if isinstance(m, dict) for h in m.get("hooks", [])):
                 existing.extend(matchers)  # append only; never remove or reorder what is there
@@ -1812,7 +1838,8 @@ def hook_install(remove: bool) -> int:
         print(clean(secret.sub(r'\1"<redacted>"', line)))
     if not remove:  # say it before installing, not at the first refused prompt
         allow = load_allowlist()
-        blocked = [r for r in (scan_file(p, allow) for p in state_paths(os.getcwd())[0]) if r.verdict == "BLOCK"]
+        blocked = [r for r in (scan_file(p, allow, follow=True) for p in state_paths(os.getcwd())[0])
+                   if r.verdict == "BLOCK"]
         if blocked:
             print("\nThese files are BLOCK today. Once the hook is installed, every prompt is refused until "
                   "they are fixed:")

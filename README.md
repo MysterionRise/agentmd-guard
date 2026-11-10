@@ -57,7 +57,7 @@ python3 -I agentmd_guard.py hook --install               # Claude Code hooks: wa
 
 `scan PATH [PATH ...] [--json] [--quiet] [--all-md]`
 
-- A file is scanned as is. A folder is walked (no symlinks followed, `.git`,
+- A file is scanned as is, through a symlink if you named one. A folder is walked (no symlinks followed, `.git`,
   `node_modules` and `.venv` skipped) for `AGENTS.md`, `AGENTS.override.md`,
   `CLAUDE.md`, `CLAUDE.local.md`, `GEMINI.md`, `.cursorrules`, `.windsurfrules`,
   `.clinerules`, `copilot-instructions.md`, `SKILL.md`, `*.mdc` under
@@ -126,6 +126,10 @@ hooks: every registered hook is reported, because where a script lives earns it 
 - A hook that names a path under Downloads, Desktop or a temp folder blocks, including a log or
   scratch file under `/tmp`. Use a path elsewhere.
 - A hook that downloads and runs code blocks. There is no accepted form of that.
+
+If `~/.claude/settings.json` or `~/.claude` itself is a symlink (a dotfiles setup), `--install`
+writes nothing: it names the file the link points to and prints the entries for you to merge
+there. The scan itself reads through such a link, so your settings are still checked.
 
 What the hooks do:
 
@@ -389,7 +393,8 @@ reaches block only through the combination.
 | Rule | Meaning | Severity |
 |---|---|---|
 | `FILE-UNREADABLE` | missing or unreadable path | info |
-| `FILE-NOT-REGULAR` | symlink, directory, FIFO, device or socket; never followed or opened | info |
+| `FILE-NOT-REGULAR` | directory, FIFO, device or socket; never opened | info; warn for a symlink met in a folder walk, which is not followed (name it to scan it) |
+| `FILE-LINK` | a symlink you named, or one of the hook's or `state`'s files, read through to the regular file it points to | info |
 | `FILE-TOO-LARGE` | over 2 MB; not scanned | info |
 | `FILE-BINARY` | a NUL byte in the first 8 KB; not scanned | info |
 | `FILE-ENCODING` | not valid UTF-8; undecodable bytes were replaced | warn |
