@@ -31,6 +31,17 @@ Rule ids are named, never their trigger phrases: see `docs/rules.md` for those.
   hint and the review command quote their paths, so an interpreter path with a space pastes
   correctly (#59).
 
+### Fixed
+
+Found by the review and red-team round of 2026-11-10 (five testers, one new test file each).
+
+- Crafted config values no longer crash the scanner. A 5,000-digit integer, a TOML date where a
+  string was expected, and a NUL or lone surrogate in a path-like string each raised; `scan` then
+  printed a traceback, exited 1 (the WARN code) and skipped the remaining files. Each is now
+  handled, and any error the scanner still has in one file becomes a block-level `FILE-ERROR`
+  finding on that file while the others are scanned. Strings from a config are no longer looked
+  up on disk or in the user database (#63).
+
 ## [0.2.1] - 2026-11-04
 
 The hardening patch from the review round of 2026-11-04, shipped before anything is

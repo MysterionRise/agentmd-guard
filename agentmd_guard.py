@@ -311,7 +311,7 @@ def clean(s: str | None) -> str:
 
 def redact(key: str, value) -> str:
     """Config values under secret-looking keys are never printed."""
-    text = value if isinstance(value, str) else json.dumps(value)
+    text = value if isinstance(value, str) else json.dumps(value, default=str)  # a TOML date is not JSON
     if SECRET_KEY_RE.search(key):
         return f"<redacted, {len(text)} chars>"
     return text
@@ -351,8 +351,9 @@ def read_candidate(path: str) -> tuple[str | None, list[Finding], str | None]:
                 break
             chunks.append(chunk)
             total += len(chunk)
-    except OSError as exc:
-        return None, [_info("FILE-UNREADABLE", f"not readable ({exc.strerror or exc.__class__.__name__})")], None
+    except (OSError, ValueError) as exc:  # ValueError: a NUL in the path
+        why = getattr(exc, "strerror", None) or exc.__class__.__name__
+        return None, [_info("FILE-UNREADABLE", f"not readable ({why})")], None
     finally:
         if fd >= 0:
             os.close(fd)
@@ -957,6 +958,12 @@ def _check_mcp(servers: dict, doc: Doc, out: list[Finding]) -> None:
                 out.append(doc.finding("CFG-MCP-UNPINNED", "warn", i, 0, f"{base} runs an unpinned package: {pkgs[0]}"))
 
 
+def _tilde(token: str) -> str:
+    """Expand a leading ~ lexically. os.path.expanduser looks "~name" up in the user database and raises
+    on a NUL: a string from a config must reach neither."""
+    return os.path.expanduser("~") + token[1:] if token == "~" or token.startswith(("~/", "~\\")) else token
+
+
 def _pathlike(token: str) -> bool:
     """A token that names a location; a bare program name says nothing about where its code lives."""
     return "/" in token or "\\" in token or token.startswith("~")
@@ -979,7 +986,7 @@ def _check_hooks(hooks: dict, doc: Doc, out: list[Finding]) -> None:
         # the filesystem, which on Windows costs a millisecond per missing path and elsewhere can hang on
         # an automounter. A symlink planted under a trusted root needs local write access already.
         if token not in memo:
-            p = os.path.expanduser(token.replace("$CLAUDE_PROJECT_DIR", project))
+            p = _tilde(token.replace("$CLAUDE_PROJECT_DIR", project))
             p = os.path.normpath(p if os.path.isabs(p) else os.path.join(project, p))
             memo[token] = p == script or any(p.startswith(r.rstrip(os.sep) + os.sep) for r in roots)
         return memo[token]
@@ -1006,14 +1013,19 @@ def _check_hooks(hooks: dict, doc: Doc, out: list[Finding]) -> None:
 
 
 def _check_trust(projects: dict, doc: Doc, out: list[Finding]) -> None:
-    home = os.path.realpath(os.path.expanduser("~"))
-    risky = [os.path.join(home, "Downloads"), os.path.join(home, "Desktop")]
+    homes = {os.path.expanduser("~"), os.path.realpath(os.path.expanduser("~"))}
+    risky = [os.path.join(h, d) for h in homes for d in ("Downloads", "Desktop")]
     for proj, entry in projects.items():
-        p = os.path.realpath(os.path.expanduser(str(proj)))
+        p = os.path.normpath(_tilde(str(proj)))  # lexical: a key from the config never reaches the filesystem
         if isinstance(entry, dict) and entry.get("hasTrustDialogAccepted") is True \
-                and (p == home or any(p == r or p.startswith(r + os.sep) for r in risky)):
+                and (p in homes or any(p == r or p.startswith(r + os.sep) for r in risky)):
             out.append(doc.finding("CFG-TRUST-DL", "warn", _line_of(doc, str(proj)), 0,
                                    f"trust dialog accepted for a folder the web can write to: {proj}"))
+
+
+def _json_int(digits: str):
+    """int(), except past the interpreter's digit limit, where it raises: a float keeps the file checked."""
+    return int(digits) if len(digits) < 4000 else float(digits)
 
 
 def check_config(path: str, text: str, doc: Doc) -> list[Finding]:
@@ -1024,15 +1036,18 @@ def check_config(path: str, text: str, doc: Doc) -> list[Finding]:
             data = tomllib.loads(text)
         else:
             try:
-                data = json.loads(text)
+                data = json.loads(text, parse_int=_json_int)
             except json.JSONDecodeError as exc:
                 problem = f"at line {exc.lineno} col {exc.colno}"
-                data = json.loads(_strip_jsonc(text))  # VS Code's mcp.json allows comments and trailing commas
+                # VS Code's mcp.json allows comments and trailing commas
+                data = json.loads(_strip_jsonc(text), parse_int=_json_int)
                 out.append(Finding("CFG-UNPARSEABLE", "info", 0, 0, "(file)", f"not strict JSON {problem}; read as JSONC", ""))
         return out + _config_findings(data, doc)
     except json.JSONDecodeError:
         pass  # the retry failed too: problem names the strict parser's position
-    except tomllib.TOMLDecodeError as exc:
+    except ValueError as exc:  # TOMLDecodeError, or tomllib's int() past the digit limit: Codex cannot load it either
+        if not path.lower().endswith(".toml"):
+            raise
         m = re.search(r"line (\d+), column (\d+)", str(exc))
         problem = f"at line {m.group(1)} col {m.group(2)}" if m else "at an unknown position"
     except RecursionError:  # a planted 100 KB of "[" must not reach the hook's catch-all
@@ -1142,7 +1157,7 @@ def web_roots() -> list[str]:
 def in_download_dir(path: str, resolve: bool = True) -> bool:
     """Under Downloads, Desktop or a temp folder. resolve=False is lexical only: for strings taken from a
     config, which must never make the scanner touch the filesystem (an automounter would hang the hook)."""
-    path = os.path.expanduser(path)
+    path = _tilde(path)
     for candidate in ((os.path.abspath(path), os.path.realpath(path)) if resolve else (os.path.abspath(path),)):
         for root in web_roots():
             if candidate == root or candidate.startswith(root.rstrip(os.sep) + os.sep):
@@ -1257,6 +1272,23 @@ def accept_entries(report: FileReport) -> tuple[list[dict], int]:
              "added": today} for f in hits[:ACCEPT_SHOWN]], len(hits)
 
 
+def _detect(path: str, text: str, kind: str, findings: list[Finding], no_prov: bool) -> list[dict]:
+    doc = Doc(path, text)
+    findings += detect_unicode(doc)
+    if kind == "config":
+        findings += check_config(path, text, doc)
+    else:
+        # Config files are parsed whole and never pattern-matched, so nothing there is truncated.
+        for i in doc.long_lines:
+            findings.append(doc.finding("LINE-LONG", "warn", i, 0, f"line is {len(doc.lines[i])} "
+                                        f"characters; only the first {MAX_LINE} were pattern-matched"))
+        findings += detect_hidden(doc)
+        findings += detect_signatures(doc)
+        if not no_prov:
+            findings += detect_provenance(doc, findings)
+    return section_scores(doc, findings)
+
+
 def scan_file(path: str, allow: Allowlist | None = None, no_prov: bool = False) -> FileReport:
     started = time.perf_counter()
     text, findings, digest = read_candidate(path)
@@ -1264,22 +1296,12 @@ def scan_file(path: str, allow: Allowlist | None = None, no_prov: bool = False) 
                   "quarantine": None, "git_untracked": None}
     kind, scores = "skipped", []
     if text is not None:
-        doc = Doc(path, text)
-        findings += detect_unicode(doc)
-        if is_config_path(path):
-            kind = "config"
-            findings += check_config(path, text, doc)
-        else:
-            kind = "prose"
-            # Config files are parsed whole and never pattern-matched, so nothing there is truncated.
-            for i in doc.long_lines:
-                findings.append(doc.finding("LINE-LONG", "warn", i, 0, f"line is {len(doc.lines[i])} "
-                                            f"characters; only the first {MAX_LINE} were pattern-matched"))
-            findings += detect_hidden(doc)
-            findings += detect_signatures(doc)
-            if not no_prov:
-                findings += detect_provenance(doc, findings)
-        scores = section_scores(doc, findings)
+        kind = "config" if is_config_path(path) else "prose"
+        try:
+            scores = _detect(path, text, kind, findings, no_prov)
+        except Exception as exc:  # fail closed on this file only; the other files are still scanned
+            findings.append(_info("FILE-ERROR", f"scanner error ({type(exc).__name__}): this file was not fully "
+                                  "checked. Please report it; 'hook --uninstall' turns the hook off", "block"))
     findings.sort(key=lambda f: (f.line, f.col, f.rule))
     report = FileReport(os.path.abspath(path), kind, findings, scores, provenance, time.perf_counter() - started,
                         digest)
@@ -1432,9 +1454,8 @@ def print_json(reports: list[FileReport], extra: dict | None = None) -> None:
 
 def exit_code(reports: list[FileReport]) -> int:
     """0 CLEAN, 1 WARN, 2 BLOCK across all files; 3 when nothing at all could be scanned."""
-    if not any(r.kind != "skipped" for r in reports):
-        return 3
-    return max(RANK[r.verdict] for r in reports)
+    worst = max((RANK[r.verdict] for r in reports), default=0)
+    return worst if worst or any(r.kind != "skipped" for r in reports) else 3  # a skipped file can still block
 
 
 # --- Subcommands --------------------------------------------------------------------------

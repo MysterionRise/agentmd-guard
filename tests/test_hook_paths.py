@@ -538,7 +538,6 @@ class KnownDefectTests(Base):
             return real(path, text, doc)
         return mock.patch.object(guard, "check_config", boom)
 
-    @unittest.expectedFailure
     def test_d3_a_crash_in_one_file_blocks_the_prompt_and_names_the_file(self):
         """DEFECT D3: check_config raising on <cwd>/.mcp.json propagates out of run_hook (the catch-all names no file).
         Decided: a FILE-ERROR block finding on that file, exit 2 with a report naming it, the others still scanned."""
@@ -550,7 +549,6 @@ class KnownDefectTests(Base):
         for part in ("FILE-ERROR", crashed, "UNI-BIDI"):
             self.assertIn(part, err)
 
-    @unittest.expectedFailure
     def test_d3_session_start_reports_the_crashed_file_and_exits_0(self):
         """DEFECT D3: the same crash on SessionStart exits 2 with "agentmd-guard crashed" and no JSON, where SPEC
         §3.3 says "Always exit 0". Decided: exit 0 and a BLOCK line naming FILE-ERROR."""
@@ -661,7 +659,6 @@ class HookBlindTests(Base):
         self.assertEqual(self.hook(UPS)[0], 2)
 
     @unittest.skipUnless(POSIX, "os.path.realpath raises on an embedded NUL here")
-    @unittest.expectedFailure
     def test_a_nul_in_a_projects_key_does_not_crash_the_hook(self):
         """DEFECT (crash): <cwd>/.mcp.json = {"projects": {"\\u0000": 0}} (valid JSON). _check_trust calls realpath()
         on every `projects` key; a NUL raises ValueError (a lone surrogate UnicodeEncodeError), run_hook propagates

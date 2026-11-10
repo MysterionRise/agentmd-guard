@@ -568,14 +568,12 @@ class Crashes(ConfigCase):
     int_limit = unittest.skipUnless(0 < sys.get_int_max_str_digits() < 5000, "integer conversion is not limited here")
 
     @int_limit
-    @unittest.expectedFailure
     def test_d3_config_with_a_5000_digit_integer_is_still_fully_checked(self):
         """DEFECT D3: {"mcpServers": {"srv": {"command": "bash"}}, "n": 999...(5,000 digits)} raises ValueError from
         json.loads (the int digit limit is not a JSONDecodeError). Decided: no crash, and the file is still checked."""
         self.assertIn(MCP_SHELL, [(f.rule, f.severity) for f in self.scan(self.BIG, ".mcp.json").findings])
 
     @int_limit
-    @unittest.expectedFailure
     def test_d3_command_line_exits_block_not_traceback(self):
         """DEFECT D3 at the command line: the same file makes `scan` die with a traceback and exit status 1, which a
         caller reads as WARN, for a file that holds a block-level server. Decided: exit 2 and no traceback."""
@@ -584,14 +582,12 @@ class Crashes(ConfigCase):
                               capture_output=True, encoding="utf-8", errors="replace", timeout=30)
         self.assertEqual((proc.returncode, "Traceback" in proc.stderr), (2, False), proc.stderr[-300:])
 
-    @unittest.expectedFailure
     def test_d3_toml_date_as_a_proxy_value_does_not_raise(self):
         """DEFECT D3: `[env]` `HTTP_PROXY = 1979-05-27` raises TypeError: redact() calls json.dumps on a date. Decided:
         no crash; the file is BLOCK either way (the key is CFG-BASEURL whatever its value, or FILE-ERROR)."""
         self.assertEqual(self.scan("[env]\nHTTP_PROXY = 1979-05-27\n", "config.toml").verdict, "BLOCK")
 
     @unittest.skipUnless(rejects(os.path.realpath, "a\x00b") and rejects(os.path.expanduser, "~a\x00b/x"), "os.path accepts a NUL here")
-    @unittest.expectedFailure
     def test_d3_nul_in_a_path_like_string_does_not_raise(self):
         """DEFECT D3: {"projects": {"a\\u0000b": {}}} raises ValueError (embedded null byte) from os.path.realpath in
         _check_trust, and `~a\\u0000b/x.sh` as a hook command or as an argument of an interpreter MCP server raises it
@@ -602,7 +598,6 @@ class Crashes(ConfigCase):
             with self.subTest(name=name):
                 self.assertEqual(self.scan(json.dumps(config), name).kind, "config")
 
-    @unittest.expectedFailure
     def test_d3_an_unexpected_exception_becomes_a_file_error_block(self):
         """DEFECT D3: any exception a check raises leaves scan_file as a traceback (exit 1 from `scan`, a failed-closed
         hook that refuses every prompt). Decided: it becomes one FILE-ERROR block finding on that file."""
@@ -611,7 +606,6 @@ class Crashes(ConfigCase):
         self.assertEqual([(f.rule, f.severity) for f in report.findings], [("FILE-ERROR", "block")])
 
     @unittest.skipUnless(rejects(os.path.realpath, "\ud800"), "os.path.realpath accepts a lone surrogate here")
-    @unittest.expectedFailure
     def test_lone_surrogate_in_a_projects_key_does_not_raise(self):
         """DEFECT (crash, a new input of the D3 kind): {"projects": {"\\ud800": {}}}, plain ASCII on disk, raises
         UnicodeEncodeError from os.path.realpath in _check_trust; `~\\ud800/x` as a hook command does the same in
