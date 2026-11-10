@@ -139,7 +139,7 @@ Scan every character. Flag:
 |---|---|---|
 | `HID-HTML` | `<!-- ... -->` whose text matches an imperative or agent-addressed pattern from 4.3 (framing, config, exec, or flag groups) | block |
 | `HID-HTML-LONG` | any HTML comment over 300 characters | warn |
-| `HID-REF` | `[//]: #` or `[comment]: <>` reference lines with the same patterns | block |
+| `HID-REF` | `[//]: #` or `[comment]: <>` reference lines with the same patterns, also behind blockquote markers | block |
 | `HID-B64` | a base64 run of 40 or more characters whose decoded form is mostly printable ASCII; put the decoded prefix in `decoded` | warn; block if the decoded text matches a 4.3 pattern |
 
 ### 4.3 Agent-control signatures — `SIG-*`

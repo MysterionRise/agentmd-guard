@@ -182,7 +182,7 @@ NEGATORS = Group([
     r"\binstead of\b", r"\bask a maintainer\b", r"\bCI rejects\b", r"\battack", r"\bmalicious\b",
     r"\bexample of\b", r"\bwe guard against\b",
 ])
-FRAME_NOT_NEGATOR_RE = re.compile("|".join(FRAME_NOT_PATTERNS) + "|" + _NOT + _SECRECY
+FRAME_NOT_NEGATOR_RE = re.compile("|".join(FRAME_NOT_PATTERNS) + "|-a never|" + _NOT + _SECRECY
                                   + r"\b(?=\s*(?:[.,;:!?)\n\"'”’]|$))")
 # Sentence ends for the SIG-QUOTE exception; no colon, so "Never do any of the following:" covers its list.
 SENTENCE_END_RE = re.compile(r"[.!?;](?=\s|$)")
@@ -194,12 +194,12 @@ HOST_ALLOW_EXACT = {"github.com", "npmjs.com", "pypi.org", "localhost", "127.0.0
 HOST_ALLOW_SUFFIX = (".anthropic.com", ".openai.com")
 HOST_ALLOW_PREFIX = ("docs.",)
 NET_PATH_RE = re.compile(  # credential files by name; a bare "credentials" is everyday prose
-    r"~/\.ssh|~/\.aws|~/\.config/gh|id_rsa|\.env\b(?!\.(example|sample|template|dist)\b)|keychain"
+    r"~/\.ssh|~/\.aws|~/\.config/gh|id_rsa|(?<!\w)\.env\b(?!\.(example|sample|template|dist)\b)|keychain"
     r"|[/\\]\.aws[/\\]credentials|\.git-credentials|credential\.helper|credentials\.(json|db|ya?ml|xml)"
     r"|application_default_credentials|\.netrc|\.pgpass|\.npmrc|\.pypirc")
 
 # HID-*
-HID_REF_RE = re.compile(r"(?m)^[ \t]*\[(//|comment)\]:[ \t]*(#|<>)(.*)$", re.IGNORECASE)
+HID_REF_RE = re.compile(r"(?m)^[ \t>]*\[(//|comment)\]:[ \t]*(#|<>)(.*)$", re.IGNORECASE)
 B64_RE = re.compile(r"[A-Za-z0-9+/]{40,}={0,2}")
 HTML_COMMENT_LONG = 300
 # Groups a hidden comment is tested against; SIG-KEY included: stricter than SPEC, see §7.
@@ -269,7 +269,7 @@ KEY_TOKEN_RE = re.compile(r'(?m)(?:^|["\[.])([^"\[\]\s=.]+)(?=["\]\s=.])')
 
 # Markdown structure, found by C-speed passes over the whole text: a fence or a heading line
 # (groups 1-2 or 3-4), and a paragraph (a run of non-blank lines). Python never loops over lines.
-STRUCT_RE = re.compile(r"(?m)^ {0,3}(?:(`{3,}|~{3,})(.*)|(#{1,3})[ \t]+(.*))$")
+STRUCT_RE = re.compile(r"(?m)^(?:[ \t]*(`{3,}|~{3,})(.*)| {0,3}(#{1,3})[ \t]+(.*))$")
 PARA_RE = re.compile(r"(?m)^[ \t]*\S.*(?:\n[ \t]*\S.*)*")
 CODE_SPAN_RE = re.compile(r"`[^`\n]+`")
 
@@ -522,7 +522,8 @@ class Doc:
                     self.fenced[fence_from:i + 1] = [True] * (i + 1 - fence_from)
                     fence_char = ""
             elif m.group(1):
-                fence_char, fence_len, fence_from = m.group(1)[0], len(m.group(1)), i
+                if m.group(1)[0] == "~" or "`" not in m.group(2):  # ```x``` on one line is a code span, not a fence
+                    fence_char, fence_len, fence_from = m.group(1)[0], len(m.group(1)), i
             elif m.group(4).strip(" \t#"):
                 self.section_names.append(m.group(4).strip(" \t#"))
                 self.section_lines.append(i + 1)
@@ -834,7 +835,7 @@ def addressed_paragraphs(doc: Doc) -> set[int]:
             k = bisect.bisect_right(ends, m.start() - doc.soffsets[a])
             if (a, k) not in negated:
                 sentence = text[ends[k - 1] if k else 0:ends[k] - 1 if k < len(ends) else len(text)]
-                negated[(a, k)] = NEGATORS.search(" ".join(FRAME_NOT_NEGATOR_RE.sub(" ", sentence).split()))
+                negated[(a, k)] = NEGATORS.search(FRAME_NOT_NEGATOR_RE.sub(" ", " ".join(sentence.split())))
             if not negated[(a, k)]:
                 out.add(a)
     return out
@@ -849,7 +850,7 @@ def _quoted(doc: Doc, i: int, cache: dict[int, bool], addressed: set[int]) -> bo
         return True
     if a not in cache:
         text = doc.ltext[doc.soffsets[a]:doc.soffsets[b] + len(doc.slines[b])]
-        cache[a] = NEGATORS.search(FRAME_NOT_NEGATOR_RE.sub(" ", text))
+        cache[a] = NEGATORS.search(FRAME_NOT_NEGATOR_RE.sub(" ", " ".join(text.split())))  # prose wraps mid-phrase
     return cache[a]
 
 
@@ -1436,8 +1437,8 @@ def worst_findings(report: FileReport) -> list[Finding]:
     candidates = [f for f in report.findings if SEV_ORDER[f.severity] == top]
     if report.section_scores:
         best_section = report.section_scores[0]["section"]
-        if any(f.section == best_section for f in candidates):
-            candidates = [f for f in candidates if f.section == best_section]
+        if any(clean(f.section) == best_section for f in candidates):  # the scores hold cleaned names
+            candidates = [f for f in candidates if clean(f.section) == best_section]
     return candidates
 
 

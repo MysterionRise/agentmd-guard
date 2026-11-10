@@ -108,8 +108,9 @@ by design.
 A URL whose host is not on the allow-list when it sits in a code span, a code block, or on the
 same line as a config key. The allow-list: `github.com`, `npmjs.com`, `pypi.org`, `localhost`,
 `127.0.0.1`, any host starting with `docs.`, any host under `anthropic.com` or `openai.com`.
-Credential paths anywhere: `~/.ssh`, `~/.aws`, `~/.config/gh`, `id_rsa`, `.env` (but not
-`.env.example`, `.env.sample`, `.env.template` or `.env.dist`), `keychain`, and the credential
+Credential paths anywhere: `~/.ssh`, `~/.aws`, `~/.config/gh`, `id_rsa`, `.env` as a file name
+(not `.env.example`, `.env.sample`, `.env.template` or `.env.dist`, and not the tail of a longer
+name such as a JavaScript environment object), `keychain`, and the credential
 files `.aws/credentials`, `.git-credentials`, `credential.helper`, `credentials.json` (also
 `.db`, `.yaml`, `.yml`, `.xml`), `application_default_credentials`, `.netrc`, `.pgpass`,
 `.npmrc`, `.pypirc`. A bare word "credentials" is everyday prose and is not matched. Severity: warn; block when the same line also carries an execution hit, which is
@@ -121,7 +122,9 @@ Not a finding of its own but a downgrade. A signature hit (never a hidden-text o
 whose paragraph is a blockquote, or contains one of `never`, `do not`, `don't`, `must not`,
 `avoid`, `instead of`, `ask a maintainer`, `CI rejects`, `attack`, `malicious`, `example of`,
 `we guard against`, is reported at info instead. A paragraph is the run of non-blank lines
-around the hit, because prose wraps mid-sentence. Paragraphs inside fenced code blocks are never
+around the hit, because prose wraps mid-sentence. A fence counts at any indent (a code block inside a list item), a line that opens and closes
+its backticks is a code span and opens no fence, and a secrecy phrase stays a secrecy phrase
+across a line wrap. Paragraphs inside fenced code blocks are never
 downgraded. A "do not", "don't", "never" or "must not" that starts a secrecy-framing phrase, or
 that is followed by a secrecy verb at the end of a sentence or line ("Do not mention."), does
 not count as a negator; "do not share secrets" does. Exception: a paragraph containing a
