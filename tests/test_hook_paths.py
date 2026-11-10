@@ -574,7 +574,6 @@ class KnownDefectTests(Base):
         self.assertEqual(code, 2)
         self.assertNotIn("hunter2", err)
 
-    @unittest.expectedFailure
     def test_d6_a_payload_followed_by_a_nul_byte_blocks_the_prompt(self):
         """DEFECT D6: AGENTS.md = a BLOCK payload plus one NUL byte is FILE-BINARY info, not scanned, and the
         prompt passes. Decided: it is scanned and UserPromptSubmit exits 2."""
@@ -634,7 +633,6 @@ class HookBlindTests(Base):
         self.put(self.proj, "AGENTS.md", data=b"\xff\xfe" + FRAMED)
         self.assertEqual(self.hook(UPS)[0], 2)
 
-    @unittest.expectedFailure
     def test_a_config_padded_past_2_mb_blocks_the_prompt(self):
         """DEFECT (hook-blind): <cwd>/.claude/settings.json = a block-level env override + 2 MB of spaces (valid JSON
         for a reader with no size limit) is FILE-TOO-LARGE info, kind skipped: UserPromptSubmit and ConfigChange

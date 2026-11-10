@@ -333,7 +333,6 @@ class BackupTests(Base):
         self.ok(self.install())
         self.assertEqual([self.raw(n) for n in self.backups()], [original])
 
-    @unittest.expectedFailure
     def test_invalid_utf8_bytes_can_be_recovered_after_install(self):
         """DEFECT: data-loss. Input b'{"statusLine": "caf\\xe9"}' (Latin-1, not UTF-8), install, y. Now: the byte
         is decoded as U+FFFD and both the new file and the backup are written from that text, so the original

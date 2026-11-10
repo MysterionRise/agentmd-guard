@@ -115,7 +115,6 @@ class ReadGuardTests(Base):
         empty = self.report(os.path.join("d", "AGENTS.md"), b"")
         self.assertEqual((empty.kind, empty.verdict), ("prose", "CLEAN"))
 
-    @unittest.expectedFailure
     def test_d6_oversize_instruction_file_blocks_and_its_first_2_mb_is_scanned(self):
         """DEFECT D6: an instruction file of 2 MB + 1 byte with a payload in its first lines. Now:
         FILE-TOO-LARGE info, nothing scanned, CLEAN. Decided: the first 2 MB is scanned and
@@ -124,7 +123,6 @@ class ReadGuardTests(Base):
         self.assertEqual(found.get("FILE-TOO-LARGE"), "block")
         self.assertIn("SIG-CFG", found)
 
-    @unittest.expectedFailure
     def test_d6_oversize_config_file_warns(self):
         """DEFECT D6: a settings.json of 2 MB + 1 byte. Now: FILE-TOO-LARGE info, CLEAN. Decided:
         FILE-TOO-LARGE is warn for a config file (replaces SPEC §2 "skip with info: too large")."""
@@ -141,7 +139,6 @@ class ReadGuardTests(Base):
                 if not binary:
                     self.assertEqual((found.get("UNI-CTRL"), report.verdict), ("warn", "BLOCK"))
 
-    @unittest.expectedFailure
     def test_d6_nul_byte_is_a_warning_and_the_text_is_still_scanned(self):
         """DEFECT D6: clean text, or a BLOCK payload, followed by one NUL. Now: FILE-BINARY info, not
         scanned, CLEAN both times. Decided: FILE-BINARY is warn and the text is still scanned, so the

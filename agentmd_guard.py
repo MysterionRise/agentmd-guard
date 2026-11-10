@@ -405,16 +405,18 @@ def read_candidate(path: str, follow: bool = False) -> tuple[str | None, list[Fi
         if fd >= 0:
             os.close(fd)
     data = b"".join(chunks)
-    if len(data) > MAX_BYTES:
-        return None, [_info("FILE-TOO-LARGE", "too large (over 2 MB), not scanned")], None
     digest = hashlib.sha256(data).hexdigest()  # binds an allowlist entry to exactly these bytes
+    if len(data) > MAX_BYTES:  # skipped is not clean: an agent may read all of it
+        findings.append(_info("FILE-TOO-LARGE", "over 2 MB: only the first 2 MB was scanned",
+                              "warn" if is_config_path(path) else "block"))
+        data, digest = data[:MAX_BYTES], None
     if data[:2] in (b"\xff\xfe", b"\xfe\xff"):  # UTF-16 with a byte-order mark (Notepad's "Unicode"): text
         text = data.decode("utf-16", errors="replace")
         if "\ufffd" in text:
             findings.append(_info("FILE-ENCODING", "not valid UTF-16; undecodable bytes replaced", "warn"))
         return text.replace("\r\n", "\n"), findings, digest
-    if b"\x00" in data[:NUL_PROBE]:
-        return None, [_info("FILE-BINARY", "binary, not scanned")], None
+    if b"\x00" in data[:NUL_PROBE]:  # a payload followed by one NUL must not pass as "binary"
+        findings.append(_info("FILE-BINARY", "has NUL bytes; scanned as text, because an agent may read it", "warn"))
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError:
@@ -1322,7 +1324,7 @@ def load_allowlist() -> Allowlist:
     if in_download_dir(path):
         return ignore("under a web-writable folder")
     text, notes, _ = read_candidate(path)
-    if text is None:
+    if text is None or notes:  # a trust file is read whole and clean, or not at all (too large, NUL, bad bytes)
         return ignore(notes[0].reason)
     try:
         entries = json.loads(text)
@@ -1798,7 +1800,7 @@ def hook_install(remove: bool) -> int:
                       + " that file by hand")
     if os.path.lexists(settings_path):
         old_text, notes, _ = read_candidate(settings_path)
-        if old_text is None:
+        if old_text is None or notes:  # never rewrite a file that was not read whole and clean
             return _abort(f"{settings_path}: {notes[0].reason}")
     try:
         settings = json.loads(old_text) if old_text.strip() else {}

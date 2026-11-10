@@ -69,6 +69,10 @@ Found by the review and red-team round of 2026-11-10 (five testers, one new test
   it cannot account for is a warn instead of a silent skip. `scan` on a folder that is itself a
   link (`/tmp` on macOS) now walks it. `hook --install` never writes through a link, file or
   folder: it names the target and prints the entries to merge (#65).
+- A skipped file no longer counts as CLEAN. A payload followed by one NUL byte was "binary, not
+  scanned", and one padded past 2 MB was "too large", both at info, so the hook let the prompt
+  through. A NUL is now a warn and the text is scanned; over 2 MB the first 2 MB is scanned and
+  the file is block (instruction file) or warn (config file) (#66).
 
 ## [0.2.1] - 2026-11-04
 

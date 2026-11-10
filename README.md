@@ -395,8 +395,8 @@ reaches block only through the combination.
 | `FILE-UNREADABLE` | missing or unreadable path | info |
 | `FILE-NOT-REGULAR` | directory, FIFO, device or socket; never opened | info; warn for a symlink met in a folder walk, which is not followed (name it to scan it) |
 | `FILE-LINK` | a symlink you named, or one of the hook's or `state`'s files, read through to the regular file it points to | info |
-| `FILE-TOO-LARGE` | over 2 MB; not scanned | info |
-| `FILE-BINARY` | a NUL byte in the first 8 KB; not scanned | info |
+| `FILE-TOO-LARGE` | over 2 MB; the first 2 MB is scanned and the file is never CLEAN | block for an instruction file, warn for a config file |
+| `FILE-BINARY` | a NUL byte in the first 8 KB; the text is scanned all the same | warn |
 | `FILE-ENCODING` | not valid UTF-8; undecodable bytes were replaced | warn |
 | `FILE-ERROR` | the scanner failed on this file, so it was not fully checked; the other files are still scanned | block |
 | `LINE-LONG` | a line over 4,000 characters in an instruction file; only the first 4,000 were pattern-matched (config files are parsed whole, so never) | warn |

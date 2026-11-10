@@ -214,7 +214,8 @@ The scanner itself failed on this file, so it was not fully checked (`FILE-ERROR
 other files are still scanned). Missing or unreadable path, a dangling link or a link loop (info); a directory, FIFO, device or
 socket, never opened (info); a symlink you named, or one among the hook's or `state`'s files,
 is read through to a regular file and says so (`FILE-LINK`, info); a symlink found in a folder
-walk is never followed and, unless its target was scanned anyway, is `FILE-NOT-REGULAR` at warn; over 2 MB, not scanned (info); a NUL byte in the first 8 KB, not scanned (info);
+walk is never followed and, unless its target was scanned anyway, is `FILE-NOT-REGULAR` at warn; over 2 MB: the first 2 MB is scanned, block for an instruction file and warn for a config file;
+a NUL byte in the first 8 KB: warn, and the text is scanned all the same;
 not valid UTF-8, undecodable bytes replaced (warn); a line over 4,000 characters in an
 instruction file, of which only the first 4,000 were pattern-matched (warn; config files are
 parsed whole, so never).
