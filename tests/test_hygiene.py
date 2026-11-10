@@ -26,7 +26,7 @@ FORBIDDEN_BUILTINS = {"eval", "exec", "compile", "__import__"}
 # os functions that start or replace processes ("no subprocesses" without importing subprocess).
 FORBIDDEN_OS_PREFIXES = ("system", "popen", "exec", "spawn", "posix_spawn", "fork", "startfile")
 # CLAUDE.md: one file, tables at the top. A tripwire, not a budget: growth past it is a conscious decision.
-MAX_LINES = 2000
+MAX_LINES = 2200  # raised from 2,000 on 2026-11-10 for the fixes of the second red-team round
 
 
 class HygieneTests(unittest.TestCase):

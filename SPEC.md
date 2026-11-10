@@ -8,7 +8,7 @@ Coding agents (Claude Code, Codex, Cursor, Copilot, Gemini CLI) read instruction
 
 ## 2. Constraints
 
-- Python 3.11+ (for `tomllib`), standard library only, one file: `agentmd_guard.py`. Regex tables are data and live at the top of the file in one place; a reader should be able to audit the code below them in fifteen minutes. `tests/test_hygiene.py` trips at 2,000 lines so that growth is a conscious decision; there is no smaller budget.
+- Python 3.11+ (for `tomllib`), standard library only, one file: `agentmd_guard.py`. Regex tables are data and live at the top of the file in one place; a reader should be able to audit the code below them in fifteen minutes. `tests/test_hygiene.py` trips at 2,200 lines so that growth is a conscious decision; there is no smaller budget.
 - Must run correctly under `python3 -I agentmd_guard.py ...` (isolated mode: ignores `PYTHONPATH`, user site, and the script directory on `sys.path`).
 - No network code. No `eval`/`exec`. Never imports or runs anything derived from scanned content.
 - No subprocesses at all. The tool is file reads, string processing and JSON/TOML parsing. No `git` (a downloaded folder controls its own `.git/config` and could make git execute commands), no `npm` (the IOC packages are already gone from npm), no `xattr` (quarantine reading is deferred; PROV-DL covers the Downloads case).
