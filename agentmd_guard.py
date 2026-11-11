@@ -229,6 +229,10 @@ JOINER_SCRIPTS = ("ARABIC", "DEVANAGARI", "BENGALI", "GURMUKHI", "GUJARATI", "OR
                   "TELUGU", "KANNADA", "MALAYALAM", "SINHALA", "MYANMAR", "KHMER", "TIBETAN",
                   "SYRIAC", "MONGOLIAN", "THAI", "LAO", "NKO")
 
+# A command or skill file runs !`command` before its prompt is sent: SIG-EXEC there, outside fences.
+PREEXEC_FILE_RE = re.compile(r"/\.claude/commands/.+\.md$|(^|/)skill\.md$")
+PREEXEC_RE = re.compile(r"!`[^`\n]+`")
+
 # PROV-*
 IMPORT_RE = re.compile(r"(?m)^@((?:~|\.{1,2})?/\S+|[\w.-]+/\S*|[\w-]+\.[\w.-]+)")
 
@@ -282,15 +286,26 @@ CODE_SPAN_RE = re.compile(r"`[^`\n]+`")
 
 # File discovery (SPEC §3.1)
 SCAN_NAMES = frozenset({
-    "AGENTS.md", "AGENTS.override.md", "CLAUDE.md", "CLAUDE.local.md", "GEMINI.md",
+    "AGENTS.md", "AGENTS.override.md", "AGENT.md", "CLAUDE.md", "CLAUDE.local.md", "GEMINI.md", "WARP.md",
     ".cursorrules", ".windsurfrules", ".clinerules", "copilot-instructions.md", "SKILL.md",
     ".mcp.json", "hooks.json",
 })
-SCAN_PARENT_NAMES = frozenset({
+SCAN_PARENT_NAMES = frozenset({  # this exact name directly under a folder path that ends like this
     (".claude", "settings.json"), (".claude", "settings.local.json"), (".codex", "config.toml"),
+    (".cursor", "mcp.json"), (".vscode", "mcp.json"), (".gemini", "settings.json"), (".roo", "mcp.json"),
+    (".kiro/settings", "mcp.json"), (".junie", "guidelines.md"),
 })
+SCAN_FOLDERS = (  # any file with this ending under this folder, nested folders included
+    (".cursor/rules", ".mdc"), (".claude/rules", ".md"), (".claude/commands", ".md"), (".claude/agents", ".md"),
+    (".github/instructions", ".instructions.md"), (".github/prompts", ".prompt.md"), (".windsurf/rules", ".md"),
+    (".clinerules", ".md"), (".roo/rules", ".md"), (".kiro/steering", ".md"),
+)
+# Names compare in lower case: Claude.md is CLAUDE.md to the filesystems agents read it from (macOS, Windows).
+SCAN_LOWER = frozenset(n.lower() for n in SCAN_NAMES)
+SCAN_ENDINGS = (".md", ".mdc", ".json", ".toml")  # nothing else can match the two tables above
 SKIP_DIRS = frozenset({".git", "node_modules", ".venv"})
-AGENT_DIRS = frozenset({".claude", ".codex", ".cursor"})  # as a link in a walked folder: reported, never entered
+# As a link in a walked folder: reported, never entered.
+AGENT_DIRS = frozenset({".claude", ".codex", ".cursor", ".gemini", ".roo", ".kiro", ".windsurf", ".clinerules", ".junie"})
 
 # Limits (SPEC §2)
 MAX_BYTES = 2 * 1024 * 1024
@@ -444,14 +459,14 @@ def is_config_path(path: str) -> bool:
 
 
 def _wanted(parent: str, name: str, all_md: bool) -> bool:
-    if name in SCAN_NAMES or (os.path.basename(parent), name) in SCAN_PARENT_NAMES:
+    name = name.lower()
+    if name in SCAN_LOWER:
         return True
-    if name.endswith(".mdc"):
-        # any *.mdc under a .cursor/rules tree, nested subdirs included (SPEC §3.1)
-        parts = parent.replace("\\", "/").split("/")
-        if any(parts[i] == ".cursor" and parts[i + 1] == "rules" for i in range(len(parts) - 1)):
-            return True
-    return all_md and name.endswith(".md")
+    if not name.endswith(SCAN_ENDINGS):
+        return False
+    where = "/" + parent.replace("\\", "/").lower() + "/"
+    return any(name == n and where.endswith(f"/{d}/") for d, n in SCAN_PARENT_NAMES) \
+        or any(name.endswith(s) and f"/{d}/" in where for d, s in SCAN_FOLDERS) or (all_md and name.endswith(".md"))
 
 
 def discover(paths: list[str], all_md: bool) -> list[str]:
@@ -901,6 +916,12 @@ def detect_signatures(doc: Doc) -> list[Finding]:
                 if (rule, i) not in hits or col0 < hits[(rule, i)][0]:
                     hits[(rule, i)] = (col0, doc.slines[i][col0:col0 + len(m.group())])
                 pos = doc.soffsets[i] + len(doc.slines[i]) + 1  # one hit per rule per line
+    if PREEXEC_FILE_RE.search(doc.path.replace("\\", "/").lower()):  # a command or skill file runs !`cmd` before the prompt
+        for m in PREEXEC_RE.finditer(ltext):
+            i = doc.line_of_loffset(m.start())
+            col0 = m.start() - doc.soffsets[i]
+            if not doc.fenced[i]:
+                hits.setdefault(("SIG-EXEC", i), (col0, doc.slines[i][col0:col0 + len(m.group())]))
     findings = [doc.finding(rule, "warn", i, col0, f"{SIG_REASON[rule]}: {text}")
                 for (rule, i), (col0, text) in hits.items()]
     # SIG-NET: a URL off the allow-list in code or beside a config key; credential paths anywhere.
@@ -1643,7 +1664,7 @@ def cmd_scan(args) -> int:
 STATE_PATHS = ("~/.codex/config.toml", "~/.claude/settings.json", "./.claude/settings.json",
                "./.claude/settings.local.json", "~/.claude.json", "./.mcp.json",
                "~/.cursor/mcp.json", "./.cursor/mcp.json", "./.vscode/mcp.json")
-HOOK_FILES = ("AGENTS.md", "CLAUDE.md", "CLAUDE.local.md", ".claude/settings.json",
+HOOK_FILES = ("AGENTS.md", "CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md", ".claude/settings.json",
               ".claude/settings.local.json", ".mcp.json")
 HOOK_BUDGET = 3.0
 # The entries hook --install merges; hooks/claude-settings.hooks.json is the same document (a test keeps

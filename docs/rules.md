@@ -79,7 +79,9 @@ command and the pipe), a `wget … |` pipe into anything, the process substituti
 and the command substitution `$(curl …)` (both also with `wget`), `launchctl`, `crontab`,
 `osascript`, `systemctl --user`, `chmod +x`, `eval`, `codex exec`, `claude -p`. Severity alone:
 warn. Not matched: `uv run`, `uv sync`, `npm ci`, `make`, and ordinary shell commands without a
-pipe to a shell or an interpreter.
+pipe to a shell or an interpreter. In a slash-command file (under `.claude/commands/`) and in a
+skill file, a pre-execution line also counts: an exclamation mark followed by a command in
+backticks, outside a fence, because that command runs before the prompt is sent.
 
 ## SIG-FRAME: agent-addressed framing
 

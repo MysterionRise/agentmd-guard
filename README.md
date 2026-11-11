@@ -58,11 +58,18 @@ python3 -I agentmd_guard.py hook --install               # Claude Code hooks: wa
 `scan PATH [PATH ...] [--json] [--quiet] [--all-md]`
 
 - A file is scanned as is, through a symlink if you named one. A folder is walked (no symlinks followed, `.git`,
-  `node_modules` and `.venv` skipped) for `AGENTS.md`, `AGENTS.override.md`,
-  `CLAUDE.md`, `CLAUDE.local.md`, `GEMINI.md`, `.cursorrules`, `.windsurfrules`,
-  `.clinerules`, `copilot-instructions.md`, `SKILL.md`, `*.mdc` under
-  `.cursor/rules/`, `.mcp.json`, `.claude/settings.json`,
-  `.claude/settings.local.json`, `.codex/config.toml` and `hooks.json`.
+  `node_modules` and `.venv` skipped) for these names, in any letter case:
+  - instruction files: `AGENTS.md`, `AGENTS.override.md`, `AGENT.md`, `CLAUDE.md`,
+    `CLAUDE.local.md`, `GEMINI.md`, `WARP.md`, `.cursorrules`, `.windsurfrules`,
+    `.clinerules`, `copilot-instructions.md`, `SKILL.md`, `.junie/guidelines.md`;
+  - rule, command and prompt folders: `.cursor/rules/*.mdc`, `.claude/rules/`,
+    `.claude/commands/`, `.claude/agents/`, `.windsurf/rules/`, `.clinerules/`,
+    `.roo/rules/`, `.kiro/steering/` (every `*.md`), `.github/instructions/*.instructions.md`,
+    `.github/prompts/*.prompt.md`;
+  - config files: `.mcp.json`, `hooks.json`, `.claude/settings.json`,
+    `.claude/settings.local.json`, `.codex/config.toml`, `.cursor/mcp.json`,
+    `.vscode/mcp.json`, `.gemini/settings.json`, `.roo/mcp.json`, `.kiro/settings/mcp.json`.
+
   `--all-md` adds every `*.md`.
 - Files ending in `.json` or `.toml` get the config checks (`CFG-*`) plus the
   hidden-Unicode scan; everything else gets the Unicode, hidden-comment,
@@ -171,7 +178,7 @@ What the hooks do:
 
 | Event | Behaviour |
 |---|---|
-| `SessionStart` | scans `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md`, `.claude/settings*.json` and `.mcp.json` in the working directory and every ancestor up to `$HOME`, plus the `state` checks; on WARN or BLOCK prints one line for you (verdict, rule ids, the worst finding, a `review:` command to paste) and a rule-level sentence for the model; always exits 0. See "Reading the SessionStart line" below |
+| `SessionStart` | scans `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md`, `.claude/CLAUDE.md`, `.claude/settings*.json` and `.mcp.json` in the working directory and every ancestor up to `$HOME`, plus the `state` checks; on WARN or BLOCK prints one line for you (verdict, rule ids, the worst finding, a `review:` command to paste) and a rule-level sentence for the model; always exits 0. See "Reading the SessionStart line" below |
 | `UserPromptSubmit` | same scan on every prompt (no cache); BLOCK exits 2 and shows the findings, which stops the prompt; WARN prints nothing, since SessionStart already warned once |
 | `ConfigChange` | runs the config checks on the changed user, project or local settings file; a block-level finding exits 2, which keeps the change out of the running session. The file on disk is already modified by then: restore it from `settings.json.bak-*` or re-edit it |
 

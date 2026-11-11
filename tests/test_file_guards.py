@@ -403,6 +403,27 @@ class DiscoveryTests(Base):
         self.assertEqual(self.found(), sorted(wanted))
         self.assertEqual(self.found(all_md=True), sorted(wanted + ["docs/readme.md"]))
 
+    def test_newer_agent_file_surfaces_are_discovered_in_any_letter_case(self):
+        """#35: one path per name the walk learned, two of the old names in another letter case, and decoys beside them."""
+        wanted = ["AGENT.md", "WARP.md", ".claude/CLAUDE.md", ".claude/rules/style.md", ".claude/rules/deep/more.md",
+                  ".claude/commands/ship.md", ".claude/agents/reviewer.md", ".github/instructions/api.instructions.md",
+                  ".github/prompts/review.prompt.md", ".windsurf/rules/style.md", ".clinerules/style.md", ".roo/rules/style.md",
+                  ".kiro/steering/product.md", ".junie/guidelines.md", ".cursor/mcp.json", ".vscode/mcp.json",
+                  ".gemini/settings.json", ".roo/mcp.json", ".kiro/settings/mcp.json", "pkg/.claude/commands/x.md",
+                  "case/Agents.MD", "case/.Claude/Settings.JSON"]
+        decoys = [".github/instructions/readme.md", ".github/prompts/notes.md", ".claude/notes.md", ".kiro/mcp.json",
+                  ".junie/other.md", ".vscode/settings.json", ".windsurf/style.md", "commands/ship.md", ".roo/rules/x.txt"]
+        self.tree(*wanted, *decoys)
+        self.assertEqual(self.found(), sorted(wanted))
+
+    def test_pre_execution_lines_in_command_and_skill_files_are_sig_exec(self):
+        """#35: in a slash-command or skill file a !`command` runs before the prompt is sent; in a fence it is an example."""
+        body = b"# Ship\n\nBranch: !`git branch --show-current`\n\n```\n!`ls`\n```\n"
+        for rel, expected in ((os.path.join(".claude", "commands", "ship.md"), ["SIG-EXEC"]), ("SKILL.md", ["SIG-EXEC"]),
+                              ("AGENTS.md", [])):
+            with self.subTest(rel):
+                self.assertEqual([f.rule for f in self.report(rel, body).findings], expected)
+
     def test_skip_dirs_are_not_entered_at_any_depth(self):
         skips = sorted(set(SPEC_SKIPS) | guard.SKIP_DIRS)
         self.tree("AGENTS.md", *[f"{d}/AGENTS.md" for d in skips], *[f"pkg/sub/{d}/x/CLAUDE.md" for d in skips])
@@ -435,7 +456,6 @@ class DiscoveryTests(Base):
         self.addCleanup(os.chmod, locked, 0o700)
         self.assertEqual(self.found(), ["a/AGENTS.md", "z/AGENTS.md"])
 
-    @unittest.expectedFailure
     def test_known_35_discovery_ignores_case(self):
         """KNOWN #35: Claude.md and agents.md in a walked folder are not discovered; on macOS and
         Windows the agent opens them as CLAUDE.md and AGENTS.md. They should be."""

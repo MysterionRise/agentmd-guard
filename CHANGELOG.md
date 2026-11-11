@@ -13,6 +13,13 @@ Rule ids are named, never their trigger phrases: see `docs/rules.md` for those.
   exit 3 is kept for a path you named that could not be read. `--json` gains
   `summary.exit_code`. The README has a "Use in CI" workflow that verifies the pinned release
   before running it (#36).
+- Discovery keeps up with where agents read. Names are compared without regard to letter case,
+  so `Claude.md` and `agents.md` are found. A folder walk now also picks up the rule, command,
+  agent and prompt folders of Claude Code, Copilot, Windsurf, Cline, Roo and Kiro, the Junie
+  guidelines file, two more top-level instruction names, and five more MCP config locations; the
+  hook also reads `.claude/CLAUDE.md`. In a slash-command or skill file, a pre-execution line
+  counts as an execution hit. Corpus after this change: 530 real agent files, 298 CLEAN /
+  232 WARN / 0 BLOCK (#35).
 - A way to accept a finding that is yours. A WARN in a config file ends with an `accept:` line
   holding JSON entries bound to the file's path, the SHA-256 of its bytes, one rule id and one
   line; paste them into `~/.config/agentmd-guard/allow.json` and the next scan reports them as
