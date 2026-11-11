@@ -122,7 +122,7 @@ class ConfigCase(unittest.TestCase):
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             guard.print_human([report], quiet=False)
-            guard.print_json([report])
+            guard.print_json([report], guard.exit_code([report]))
         return buf.getvalue() + "\n".join(guard.hook_messages([report], "python3", "agentmd_guard.py"))
 
 

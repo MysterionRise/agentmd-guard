@@ -56,7 +56,8 @@ class SchemaTests(unittest.TestCase):
         self.assertEqual(set(data), {"version", "scanned_at", "files", "summary"})
         self.assertEqual(data["version"], pyproject_version())
         self.assertRegex(data["scanned_at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
-        self.assertEqual(set(data["summary"]), {"verdict", "block", "warn", "info", "accepted"})
+        self.assertEqual(set(data["summary"]), {"verdict", "block", "warn", "info", "accepted", "exit_code"})
+        self.assertEqual(data["summary"]["exit_code"], proc.returncode)
         self.assertIn(data["summary"]["verdict"], ("CLEAN", "WARN", "BLOCK"))
         self.assertEqual(len(data["files"]), 1)
         for f in data["files"]:

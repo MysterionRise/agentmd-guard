@@ -8,6 +8,11 @@ Rule ids are named, never their trigger phrases: see `docs/rules.md` for those.
 
 ### Added
 
+- `scan --fail-on block` for CI: a WARN is still reported but exits 0, so only a BLOCK fails the
+  job. A folder with no agent files is now CLEAN, exit 0, instead of "nothing to scan", exit 3;
+  exit 3 is kept for a path you named that could not be read. `--json` gains
+  `summary.exit_code`. The README has a "Use in CI" workflow that verifies the pinned release
+  before running it (#36).
 - A way to accept a finding that is yours. A WARN in a config file ends with an `accept:` line
   holding JSON entries bound to the file's path, the SHA-256 of its bytes, one rule id and one
   line; paste them into `~/.config/agentmd-guard/allow.json` and the next scan reports them as

@@ -1593,7 +1593,7 @@ def print_human(reports: list[FileReport], quiet: bool, limit: int | None = None
             print()
 
 
-def print_json(reports: list[FileReport], extra: dict | None = None) -> None:
+def print_json(reports: list[FileReport], code: int, extra: dict | None = None) -> None:
     verdict = max((r.verdict for r in reports), key=RANK.get, default="CLEAN")
     out = {
         "version": __version__,
@@ -1605,6 +1605,7 @@ def print_json(reports: list[FileReport], extra: dict | None = None) -> None:
             "warn": sum(r.count("warn") for r in reports),
             "info": sum(r.count("info") for r in reports),
             "accepted": sum(r.accepted_count() for r in reports),
+            "exit_code": code,  # what the process exits with, --fail-on applied: a consumer need not re-derive it
         },
     }
     out.update(extra or {})  # state: the "checked" object
@@ -1621,17 +1622,20 @@ def exit_code(reports: list[FileReport]) -> int:
 
 def cmd_scan(args) -> int:
     files = discover(args.paths, args.all_md)
-    if not files:
-        print("agentmd-guard: nothing to scan under the given paths", file=sys.stderr)
-        return 3
     allow, no_prov = load_allowlist(), no_prov_env()
     reports = [scan_file(p, allow, no_prov, p in args.paths) for p in files]  # a named path is followed
+    # A walk that finds no agent file is CLEAN, exit 0: a repository without agent files must not fail a CI job.
+    code = exit_code(reports) if reports else 0
+    if code == 1 and getattr(args, "fail_on", "warn") == "block":
+        code = 0  # --fail-on block: a WARN is reported and does not fail the run
     try:
-        print_json(reports) if args.json else print_human(reports, args.quiet)
+        if not reports and not args.json:
+            print("verdict: CLEAN  no agent files found under the given paths")
+        print_json(reports, code) if args.json else print_human(reports, args.quiet)
         sys.stdout is None or sys.stdout.flush()
     except BrokenPipeError:  # the reader went away (| head -1): not an error, and the verdict still stands
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())  # keeps the exit-time flush quiet
-    return exit_code(reports)
+    return code
 
 
 # --- state and hook (SPEC §3.2, §3.3) -----------------------------------------------------
@@ -1693,14 +1697,15 @@ def cmd_state(args) -> int:
     present, absent = state_paths(cwd)
     allow, no_prov = load_allowlist(), no_prov_env()
     reports = [scan_file(p, allow, no_prov, True) for p in present]
+    code = exit_code(reports) if reports else 0  # no config at all is clean, not a usage error
     if args.json:
-        print_json(reports, {"checked": {"cwd": cwd, "present": present, "absent": absent}})
+        print_json(reports, code, {"checked": {"cwd": cwd, "present": present, "absent": absent}})
     else:
         if not reports:  # say CLEAN out loud: "did nothing" must not look like "found nothing"
             print(f"verdict: CLEAN  no agent configs found ({len(absent)} paths checked under {clean(cwd)})")
         print_human(reports, quiet=False)
         print(f"checked: {len(reports)} present, {len(absent)} absent ({', '.join(absent)})")
-    return exit_code(reports) if reports else 0  # no config at all is clean, not a usage error
+    return code
 
 
 def hook_targets(cwd: str) -> list[str]:
@@ -2019,6 +2024,8 @@ def build_parser() -> Parser:
     scan.add_argument("--json", action="store_true", help="machine-readable output, one JSON object")
     scan.add_argument("--quiet", action="store_true", help="print only the closing verdict lines")
     scan.add_argument("--all-md", action="store_true", help="when walking folders also scan every *.md")
+    scan.add_argument("--fail-on", choices=("warn", "block"), default="warn",
+                      help="lowest verdict that gives a non-zero exit code (default: warn); block lets a WARN pass in CI")
     scan.set_defaults(func=cmd_scan)
     state = sub.add_parser("state", help="audit agent configs for damage an earlier session may have left")
     state.add_argument("--json", action="store_true", help="machine-readable output")

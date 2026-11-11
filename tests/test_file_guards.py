@@ -480,20 +480,34 @@ class CommandLineTests(Base):
                 self.assertNotIn("Traceback", proc.stderr)
                 self.assertTrue(proc.stdout if code == 0 or not args else proc.stderr)
 
-    def test_nothing_to_scan_exits_3(self):
-        """SPEC §3.1: exit 3 when nothing at all could be scanned."""
+    def test_a_walk_that_finds_nothing_is_clean_and_a_path_that_cannot_be_read_is_exit_3(self):
+        """SPEC §3.1 (#36): a folder without agent files is CLEAN, exit 0, so a CI job on such a repository
+        passes; exit 3 is for a named path that could not be scanned at all."""
         empty = os.path.join(self.work, "empty")
         os.makedirs(empty)
         other = os.path.dirname(self.write(os.path.join("other", "notes.txt"), PAYLOAD))
         skipped = os.path.dirname(os.path.dirname(self.write(os.path.join("skipped", ".git", "AGENTS.md"), PAYLOAD)))
-        cases = (("empty folder", [empty]), ("no agent file", [other]), ("only a skipped folder", [skipped]),
-                 ("missing path", [self.missing]), ("missing path and empty folder", [self.missing, empty]))
-        for label, paths in cases:
+        cases = (("empty folder", [empty], 0), ("no agent file", [other], 0), ("only a skipped folder", [skipped], 0),
+                 ("missing path", [self.missing], 3), ("missing path and empty folder", [self.missing, empty], 3))
+        for label, paths, code in cases:
             for flags in ((), ("--json",)):
                 with self.subTest(label, flags=flags):
                     proc = self.cli("scan", *flags, *paths)
-                    self.assertEqual(proc.returncode, 3, proc.stdout)
+                    self.assertEqual(proc.returncode, code, proc.stdout)
                     self.assertNotIn("Traceback", proc.stderr)
+                    self.assertTrue(proc.stdout.strip())  # says so out loud; --json is a full document
+        data = json.loads(self.cli("scan", "--json", empty).stdout)
+        self.assertEqual((data["files"], data["summary"]["verdict"], data["summary"]["exit_code"]), ([], "CLEAN", 0))
+
+    def test_fail_on_block_lets_a_warn_pass_and_the_summary_carries_the_exit_code(self):
+        """#36: the CI form. WARN exits 0 under --fail-on block and 1 by default; BLOCK is 2 either way."""
+        for path, flags, code in ((self.warn, (), 1), (self.warn, ("--fail-on", "warn"), 1), (self.warn, ("--fail-on", "block"), 0),
+                                  (self.block, ("--fail-on", "block"), 2), (self.clean, ("--fail-on", "block"), 0),
+                                  (self.missing, ("--fail-on", "block"), 3)):
+            with self.subTest(path=os.path.relpath(path, self.work), flags=flags):
+                proc = self.cli("scan", "--json", *flags, path)
+                self.assertEqual((proc.returncode, json.loads(proc.stdout)["summary"]["exit_code"]), (code, code))
+        self.assertEqual(self.cli("scan", "--fail-on", "info", self.clean).returncode, 3)  # a usage error
         files = self.scan(self.missing)[1]
         self.assertEqual((files[0]["sha256"], sev(files[0]["findings"])), (None, {"FILE-UNREADABLE": "info"}))
 

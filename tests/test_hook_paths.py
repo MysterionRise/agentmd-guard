@@ -393,7 +393,7 @@ class AllowlistTests(Base):
         code, out, _ = self.call(guard.cmd_scan, argparse.Namespace(paths=paths, json=True, quiet=False, all_md=False))
         data = json.loads(out)
         first, absent = data["files"]
-        summary = {"verdict": "CLEAN", "block": 0, "warn": 0, "info": 2, "accepted": 1}
+        summary = {"verdict": "CLEAN", "block": 0, "warn": 0, "info": 2, "accepted": 1, "exit_code": 0}
         self.assertEqual((code, data["summary"], first["sha256"]), (0, summary, hashlib.sha256(WARN_CFG).hexdigest()))
         rows = [(f["rule"], f["severity"], f["accepted"]) for f in first["findings"]]
         self.assertEqual(rows, [("CFG-MCP", "info", True)])
@@ -407,7 +407,7 @@ class AllowlistTests(Base):
         data = json.loads(out)
         self.assertEqual([os.path.normpath(p) for p in data["checked"]["present"]], [self.settings, local])
         self.assertEqual((code, len(data["checked"]["absent"])), (1, 7))
-        self.assertEqual(data["summary"], {"verdict": "WARN", "block": 0, "warn": 1, "info": 1, "accepted": 1})
+        self.assertEqual(data["summary"], {"verdict": "WARN", "block": 0, "warn": 1, "info": 1, "accepted": 1, "exit_code": 1})
 
     def test_a_parse_failure_cannot_be_accepted(self):
         """DEFECT (trust): an unparseable config (here `{"mcpServers": `) is one warn CFG-UNPARSEABLE at line 0 and

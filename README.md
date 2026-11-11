@@ -91,10 +91,45 @@ and the paths found and not found.
 | 0 | CLEAN: no warn or block findings in any scanned file |
 | 1 | WARN: read the flagged lines before starting an agent |
 | 2 | BLOCK: do not start an agent here; move or delete the file, then run `state` |
-| 3 | usage error, or nothing at all could be scanned |
+| 3 | usage error, or every path you named was unreadable or skipped |
 
 The code is the maximum across all scanned files. A missing or unreadable path
-beside scannable ones is an `info` finding and never hides a BLOCK.
+beside scannable ones is an `info` finding and never hides a BLOCK. A folder with
+no agent files is CLEAN, exit 0. `--fail-on block` makes a WARN exit 0 as well: it
+is still printed, it just does not fail the run. `--json` carries the exit code as
+`summary.exit_code`.
+
+## Use in CI
+
+A job that fails only on BLOCK, needs no token and installs nothing:
+
+```yaml
+name: agent files
+on: [pull_request]
+permissions:
+  contents: read
+jobs:
+  agentmd-guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Fetch the scanner at a pinned release and verify it
+        run: |
+          base=https://github.com/MysterionRise/agentmd-guard/releases/download/v0.2.1
+          curl -fsSLO "$base/agentmd_guard.py"
+          curl -fsSLO "$base/SHA256SUMS"
+          grep ' agentmd_guard.py$' SHA256SUMS | sha256sum -c -
+      - name: Scan
+        run: python3 -I agentmd_guard.py scan . --fail-on block
+```
+
+`SHA256SUMS` lists two files, so the check takes the scanner's line rather than the
+whole file. To avoid the download, commit a copy as `tools/agentmd_guard.py` and run
+that. A pull request can change the files being scanned but not the scanner: it comes
+from the pinned release (or from your default branch if you vendor it and check it out
+from there).
 
 ## Claude Code hooks
 
