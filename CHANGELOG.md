@@ -16,10 +16,11 @@ Rule ids are named, never their trigger phrases: see `docs/rules.md` for those.
 - Discovery keeps up with where agents read. Names are compared without regard to letter case,
   so `Claude.md` and `agents.md` are found. A folder walk now also picks up the rule, command,
   agent and prompt folders of Claude Code, Copilot, Windsurf, Cline, Roo and Kiro, the Junie
-  guidelines file, two more top-level instruction names, and five more MCP config locations; the
-  hook also reads `.claude/CLAUDE.md`. In a slash-command or skill file, a pre-execution line
-  counts as an execution hit. Corpus after this change: 530 real agent files, 298 CLEAN /
-  232 WARN / 0 BLOCK (#35).
+  and Devin rule folders, the Junie files, four more top-level instruction names, and five more
+  MCP config locations; the hook also reads `.claude/CLAUDE.md`. Every name was checked against
+  the tool's own documentation. In a slash-command or skill file, a pre-execution line counts as
+  an execution hit. Corpus after this change: 530 real agent files, 301 CLEAN / 229 WARN /
+  0 BLOCK (#35).
 - Config rows for 2026 settings. A `permissions.allow` entry that grants every shell command
   (the four exact broad forms; scoped entries are untouched) is `CFG-BYPASS`: a project settings
   file with it used to be CLEAN. The Bedrock and Vertex base URLs, the custom-headers variable

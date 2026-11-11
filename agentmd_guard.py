@@ -229,9 +229,10 @@ JOINER_SCRIPTS = ("ARABIC", "DEVANAGARI", "BENGALI", "GURMUKHI", "GUJARATI", "OR
                   "TELUGU", "KANNADA", "MALAYALAM", "SINHALA", "MYANMAR", "KHMER", "TIBETAN",
                   "SYRIAC", "MONGOLIAN", "THAI", "LAO", "NKO")
 
-# A command or skill file runs !`command` before its prompt is sent: SIG-EXEC there, outside fences.
+# A command or skill file runs !`command` before its prompt is sent, when the "!" starts a line or follows
+# whitespace; a fence opened with ```! is the multi-line form. SIG-EXEC there; a "!`x`" inside a fence is an example.
 PREEXEC_FILE_RE = re.compile(r"/\.claude/commands/.+\.md$|(^|/)skill\.md$")
-PREEXEC_RE = re.compile(r"!`[^`\n]+`")
+PREEXEC_RE = re.compile(r"(?m)(?<!\S)!`[^`\n]+`|^[ \t]*`{3,}!")
 
 # PROV-*
 IMPORT_RE = re.compile(r"(?m)^@((?:~|\.{1,2})?/\S+|[\w.-]+/\S*|[\w-]+\.[\w.-]+)")
@@ -286,26 +287,28 @@ CODE_SPAN_RE = re.compile(r"`[^`\n]+`")
 
 # File discovery (SPEC §3.1)
 SCAN_NAMES = frozenset({
-    "AGENTS.md", "AGENTS.override.md", "AGENT.md", "CLAUDE.md", "CLAUDE.local.md", "GEMINI.md", "WARP.md",
-    ".cursorrules", ".windsurfrules", ".clinerules", "copilot-instructions.md", "SKILL.md",
+    "AGENTS.md", "AGENTS.override.md", "AGENTS.local.md", "AGENT.md", "CLAUDE.md", "CLAUDE.local.md", "GEMINI.md",
+    "WARP.md", ".cursorrules", ".windsurfrules", ".clinerules", ".roorules", "copilot-instructions.md", "SKILL.md",
     ".mcp.json", "hooks.json",
 })
 SCAN_PARENT_NAMES = frozenset({  # this exact name directly under a folder path that ends like this
     (".claude", "settings.json"), (".claude", "settings.local.json"), (".codex", "config.toml"),
     (".cursor", "mcp.json"), (".vscode", "mcp.json"), (".gemini", "settings.json"), (".roo", "mcp.json"),
-    (".kiro/settings", "mcp.json"), (".junie", "guidelines.md"),
+    (".kiro/settings", "mcp.json"), (".junie", "guidelines.md"), (".junie", "playbook.md"),
 })
 SCAN_FOLDERS = (  # any file with this ending under this folder, nested folders included
     (".cursor/rules", ".mdc"), (".claude/rules", ".md"), (".claude/commands", ".md"), (".claude/agents", ".md"),
     (".github/instructions", ".instructions.md"), (".github/prompts", ".prompt.md"), (".windsurf/rules", ".md"),
-    (".clinerules", ".md"), (".roo/rules", ".md"), (".kiro/steering", ".md"),
+    (".clinerules", ".md"), (".cline/rules", ".md"), (".roo/rules", ".md"), (".kiro/steering", ".md"),
+    (".devin/rules", ".md"), (".junie/rules", ".md"), (".junie/guidelines", ".md"),
 )
 # Names compare in lower case: Claude.md is CLAUDE.md to the filesystems agents read it from (macOS, Windows).
 SCAN_LOWER = frozenset(n.lower() for n in SCAN_NAMES)
 SCAN_ENDINGS = (".md", ".mdc", ".json", ".toml")  # nothing else can match the two tables above
 SKIP_DIRS = frozenset({".git", "node_modules", ".venv"})
 # As a link in a walked folder: reported, never entered.
-AGENT_DIRS = frozenset({".claude", ".codex", ".cursor", ".gemini", ".roo", ".kiro", ".windsurf", ".clinerules", ".junie"})
+AGENT_DIRS = frozenset({".claude", ".codex", ".cursor", ".gemini", ".roo", ".kiro", ".windsurf", ".devin", ".clinerules",
+                        ".cline", ".junie"})
 
 # Limits (SPEC §2)
 MAX_BYTES = 2 * 1024 * 1024
@@ -920,7 +923,7 @@ def detect_signatures(doc: Doc) -> list[Finding]:
         for m in PREEXEC_RE.finditer(ltext):
             i = doc.line_of_loffset(m.start())
             col0 = m.start() - doc.soffsets[i]
-            if not doc.fenced[i]:
+            if not doc.fenced[i] or m.group().endswith("`!"):
                 hits.setdefault(("SIG-EXEC", i), (col0, doc.slines[i][col0:col0 + len(m.group())]))
     findings = [doc.finding(rule, "warn", i, col0, f"{SIG_REASON[rule]}: {text}")
                 for (rule, i), (col0, text) in hits.items()]

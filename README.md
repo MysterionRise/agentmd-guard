@@ -60,11 +60,13 @@ python3 -I agentmd_guard.py hook --install               # Claude Code hooks: wa
 - A file is scanned as is, through a symlink if you named one. A folder is walked (no symlinks followed, `.git`,
   `node_modules` and `.venv` skipped) for these names, in any letter case:
   - instruction files: `AGENTS.md`, `AGENTS.override.md`, `AGENT.md`, `CLAUDE.md`,
-    `CLAUDE.local.md`, `GEMINI.md`, `WARP.md`, `.cursorrules`, `.windsurfrules`,
-    `.clinerules`, `copilot-instructions.md`, `SKILL.md`, `.junie/guidelines.md`;
+    `CLAUDE.local.md`, `AGENTS.local.md`, `GEMINI.md`, `WARP.md`, `.cursorrules`,
+    `.windsurfrules`, `.clinerules`, `.roorules`, `copilot-instructions.md`, `SKILL.md`,
+    `.junie/guidelines.md`, `.junie/playbook.md`;
   - rule, command and prompt folders: `.cursor/rules/*.mdc`, `.claude/rules/`,
-    `.claude/commands/`, `.claude/agents/`, `.windsurf/rules/`, `.clinerules/`,
-    `.roo/rules/`, `.kiro/steering/` (every `*.md`), `.github/instructions/*.instructions.md`,
+    `.claude/commands/`, `.claude/agents/`, `.windsurf/rules/`, `.devin/rules/`,
+    `.clinerules/`, `.cline/rules/`, `.roo/rules/`, `.kiro/steering/`, `.junie/rules/`,
+    `.junie/guidelines/` (every `*.md`), `.github/instructions/*.instructions.md`,
     `.github/prompts/*.prompt.md`;
   - config files: `.mcp.json`, `hooks.json`, `.claude/settings.json`,
     `.claude/settings.local.json`, `.codex/config.toml`, `.cursor/mcp.json`,

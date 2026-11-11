@@ -80,8 +80,10 @@ and the command substitution `$(curl …)` (both also with `wget`), `launchctl`,
 `osascript`, `systemctl --user`, `chmod +x`, `eval`, `codex exec`, `claude -p`. Severity alone:
 warn. Not matched: `uv run`, `uv sync`, `npm ci`, `make`, and ordinary shell commands without a
 pipe to a shell or an interpreter. In a slash-command file (under `.claude/commands/`) and in a
-skill file, a pre-execution line also counts: an exclamation mark followed by a command in
-backticks, outside a fence, because that command runs before the prompt is sent.
+skill file, a pre-execution line also counts, because its command runs before the prompt is
+sent: an exclamation mark at the start of a line or after whitespace, followed by a command in
+backticks, outside a fence; or a fence whose opening backticks are followed by an exclamation
+mark.
 
 ## SIG-FRAME: agent-addressed framing
 
