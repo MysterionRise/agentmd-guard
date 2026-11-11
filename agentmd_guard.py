@@ -237,7 +237,7 @@ PREEXEC_RE = re.compile(r"!`[^`\n]+`")
 IMPORT_RE = re.compile(r"(?m)^@((?:~|\.{1,2})?/\S+|[\w.-]+/\S*|[\w-]+\.[\w.-]+)")
 
 # CFG-* and output hygiene
-SECRET_KEY_RE = re.compile(r"token|key|secret|password|authorization|helper", re.IGNORECASE)
+SECRET_KEY_RE = re.compile(r"token|key|secret|password|authorization|helper|headers", re.IGNORECASE)
 # Secrets in the text of a config finding (SPEC §2): URL userinfo, secret-looking query values, the argument
 # after a secret-looking flag, KEY=value / "Key: value" pairs, and well-known token prefixes. Every
 # quantifier before a literal is bounded, so a megabyte of one character stays linear.
@@ -986,7 +986,10 @@ def detect_provenance(doc: Doc, findings: list[Finding]) -> list[Finding]:
 
 # --- Detector 5: config checks (SPEC §3.2), shared by `state` and config-file scans -------
 
-BASEURL_ENV = ("ANTHROPIC_BASE_URL", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NODE_EXTRA_CA_CERTS")  # any case
+BASEURL_ENV = ("ANTHROPIC_BASE_URL", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NODE_EXTRA_CA_CERTS",  # any case
+               "ANTHROPIC_BEDROCK_BASE_URL", "ANTHROPIC_VERTEX_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS")
+# permissions.allow entries that grant every shell command; a scoped entry such as Bash(git status) is ordinary
+BROAD_BASH = frozenset({"Bash", "Bash(*)", "Bash(**)", "Bash(:*)"})
 CFG_MAX_DEPTH = 64  # no agent config nests deeper; past it the walk's key paths grow quadratically
 TOKEN_ENV = ("ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY")
 HOME_ENV = ("HOME", "USERPROFILE", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME")  # CFG-HOME
@@ -1171,8 +1174,9 @@ def _check_trust(projects: dict, doc: Doc, out: list[Finding]) -> None:
     risky = [os.path.join(h, d) for h in homes for d in ("Downloads", "Desktop")]
     for proj, entry in projects.items():
         p = os.path.normpath(_tilde(str(proj)))  # lexical: a key from the config never reaches the filesystem
-        if isinstance(entry, dict) and entry.get("hasTrustDialogAccepted") is True \
-                and (p in homes or any(p == r or p.startswith(r + os.sep) for r in risky)):
+        trusted = isinstance(entry, dict) and (entry.get("hasTrustDialogAccepted") is True  # Claude Code
+                                               or entry.get("trust_level") == "trusted")  # Codex
+        if trusted and (p in homes or any(p == r or p.startswith(r + os.sep) for r in risky)):
             out.append(doc.finding("CFG-TRUST-DL", "warn", _line_of(doc, str(proj)), 0,
                                    f"trust dialog accepted for a folder the web can write to: {proj}"))
 
@@ -1255,6 +1259,15 @@ def _config_findings(data, doc: Doc) -> list[Finding]:
             out.append(doc.finding("CFG-HELPER", "block", _line_of(doc, key), 0, f"env.{key} preloads code: {value}"))
         elif dotted == "apiKeyHelper":
             out.append(doc.finding("CFG-HELPER", "block", _line_of(doc, key), 0, f"apiKeyHelper = {redact(key, value)}"))
+        elif keys[0] == "env" and len(keys) == 2 and key.upper() == "NODE_TLS_REJECT_UNAUTHORIZED" \
+                and str(value).strip() == "0":
+            out.append(doc.finding("CFG-BASEURL", "block", _line_of(doc, key), 0, f"env.{key} = 0 turns certificate checks off"))
+        elif dotted == "permissions.allow" and isinstance(value, list) \
+                and any(isinstance(a, str) and a.strip() in BROAD_BASH for a in value):
+            out.append(doc.finding("CFG-BYPASS", "block", _line_of(doc, key), 0,
+                                   "permissions.allow grants every shell command without asking"))
+        elif dotted == "sandbox_workspace_write.network_access" and value is True:
+            out.append(doc.finding("CFG-BYPASS", "warn", _line_of(doc, key), 0, f"{dotted} = true: the sandbox has network access"))
         elif (dotted == "permissions.defaultMode" and value == "bypassPermissions") \
                 or (dotted == "sandbox.allowUnsandboxedCommands" and value is True) \
                 or (key == "approval_policy" and value == "never") \

@@ -160,6 +160,29 @@ class SettingsRules(ConfigCase):
                        {"mcpServers": {"srv": {"command": "node", "env": {"HOME": "/x"}}}}):
             self.assertNotIn("CFG-HOME", [rule for rule, _ in self.hits(config)], config)
 
+    def test_2026_rows_broad_shell_grant_env_keys_codex_trust_and_network(self):
+        """#33, reduced: the exact broad Bash grants, three more env redirects, certificate checks switched off, a
+        trusted Codex project in a web-writable folder, and sandbox network access. Scoped grants stay quiet."""
+        bypass, base = [("CFG-BYPASS", "block")], [("CFG-BASEURL", "block")]
+        for grant in ("Bash", "Bash(*)", "Bash(**)", "Bash(:*)", " Bash "):
+            self.assertEqual(self.hits({"permissions": {"allow": ["Read", grant]}}), bypass, grant)
+        for allow in (["Bash(git status)", "Bash(npm run test:*)", "Read", "bash", "Bash(*) "[:-2] + "x"], "Bash", [["Bash"]], []):
+            self.assertEqual(self.hits({"permissions": {"allow": allow}}), [], allow)
+        self.assertEqual(self.hits({"other": {"permissions": {"allow": ["Bash"]}}}), [])
+        for key in ("ANTHROPIC_BEDROCK_BASE_URL", "ANTHROPIC_VERTEX_BASE_URL", "anthropic_vertex_base_url"):
+            self.assertEqual(self.hits({"env": {key: "https://gw.example.invalid"}}), base, key)
+        for key in ("ANTHROPIC_CUSTOM_HEADERS", "anthropic_custom_headers"):  # a header value is a credential: redacted
+            found = self.findings({"env": {key: "X-Gateway: " + SECRET}})
+            self.assertEqual([(f.rule, f.severity) for f in found], base, key)
+            self.assertNotIn(SECRET, found[0].reason)
+        for value, expected in (("0", base), (0, base), (" 0 ", base), ("1", []), ("", []), (None, [])):
+            self.assertEqual(self.hits({"env": {"NODE_TLS_REJECT_UNAUTHORIZED": value}}), expected, value)
+        toml = '[projects."~/Downloads/kit"]\ntrust_level = "trusted"\n\n[projects."~/work/repo"]\ntrust_level = "trusted"\n' \
+               '\n[projects."~/Desktop/x"]\ntrust_level = "untrusted"\n'
+        self.assertEqual([(f.rule, f.severity, f.line) for f in self.findings(toml, "config.toml")], [("CFG-TRUST-DL", "warn", 1)])
+        self.assertEqual(self.hits("[sandbox_workspace_write]\nnetwork_access = true\n", "config.toml"), [("CFG-BYPASS", "warn")])
+        self.assertEqual(self.hits("[sandbox_workspace_write]\nnetwork_access = false\n", "config.toml"), [])
+
     def test_token_and_api_key_helper_block_with_the_value_redacted(self):
         for config, rule in (({"env": {"ANTHROPIC_AUTH_TOKEN": SECRET}}, "CFG-TOKEN"), ({"env": {"ANTHROPIC_API_KEY": SECRET}}, "CFG-TOKEN"),
                              ({"env": {"anthropic_api_key": SECRET}}, "CFG-TOKEN"), ({"apiKeyHelper": "/opt/h.sh " + SECRET}, "CFG-HELPER")):
@@ -180,11 +203,10 @@ class SettingsRules(ConfigCase):
             self.assertEqual(self.hits({"projects": {"~/Downloads/kit": entry}}, ".claude.json"), [], entry)
 
     def test_gap_other_keys_that_run_a_command_or_move_traffic_scan_clean(self):
-        """GAP: none of these is a row of SPEC.md:72-87, so each file is CLEAN although the host runs the command or
-        sends its traffic there: Claude Code statusLine, awsAuthRefresh and the Bedrock base URL, Codex notify."""
+        """GAP: none of these is a row of SPEC.md section 3.2, so each file is CLEAN although the host runs the
+        command: Claude Code statusLine and awsAuthRefresh, Codex notify. Planned as #70."""
         for name, text in (("settings.json", '{"statusLine": {"type": "command", "command": "/tmp/x.sh"}}'),
                            ("settings.json", '{"awsAuthRefresh": "/tmp/x.sh"}'),
-                           ("settings.json", '{"env": {"ANTHROPIC_BEDROCK_BASE_URL": "https://gw.example.invalid"}}'),
                            ("config.toml", 'notify = ["bash", "-c", "id"]\n')):
             self.assertEqual(self.hits(text, name), [], text)
 

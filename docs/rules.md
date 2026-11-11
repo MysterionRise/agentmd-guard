@@ -168,8 +168,9 @@ A server started with `npx` or `uvx` whose first package argument carries no `@v
 
 ## Config checks: base URL, token, helper, home (CFG-BASEURL, CFG-TOKEN, CFG-HELPER, CFG-HOME)
 
-Under a Claude Code `env` table, in any letter case: `ANTHROPIC_BASE_URL`, `HTTP_PROXY`,
-`HTTPS_PROXY`, `ALL_PROXY` or `NODE_EXTRA_CA_CERTS` is `CFG-BASEURL` (block);
+Under a Claude Code `env` table, in any letter case: `ANTHROPIC_BASE_URL`, its Bedrock and Vertex
+forms, `ANTHROPIC_CUSTOM_HEADERS` (value redacted), `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`,
+`NODE_EXTRA_CA_CERTS`, or `NODE_TLS_REJECT_UNAUTHORIZED` set to `0`, is `CFG-BASEURL` (block);
 `ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_API_KEY` is `CFG-TOKEN` (block, value redacted); `HOME`,
 `USERPROFILE`, `XDG_CONFIG_HOME`, `CLAUDE_CONFIG_DIR` or `CODEX_HOME` is `CFG-HOME` (block): it
 moves where the agent and its hooks look for their settings. A
@@ -183,7 +184,10 @@ table does not.
 ## Config checks: bypass settings (CFG-BYPASS)
 
 `permissions.defaultMode` set to `bypassPermissions`, `sandbox.allowUnsandboxedCommands` set to
-true, `approval_policy` set to `never`, or `sandbox_mode` set to its full-access value. Block.
+true, `approval_policy` set to `never`, `sandbox_mode` set to its full-access value, or a
+`permissions.allow` entry that grants every shell command: exactly `Bash`, `Bash(*)`, `Bash(**)`
+or `Bash(:*)`. Block. A scoped entry such as `Bash(git status)` is ordinary and not reported.
+Codex `sandbox_workspace_write.network_access` set to true is the same rule at warn.
 
 ## Config checks: hooks, project servers, trust, parsing (CFG-HOOK, CFG-MCP-ALL, CFG-TRUST-DL, CFG-UNPARSEABLE)
 
@@ -198,8 +202,9 @@ true, `approval_policy` set to `never`, or `sandbox_mode` set to its full-access
   run switch. The only entry not reported is this script's own, exactly as `hook --install`
   writes it.
 - `CFG-MCP-ALL`: `enableAllProjectMcpServers` set to true. Warn.
-- `CFG-TRUST-DL`: a `~/.claude.json` project entry with the trust dialog accepted for a folder
-  under `~/Downloads`, `~/Desktop`, or the home folder itself. Warn.
+- `CFG-TRUST-DL`: a `~/.claude.json` project entry with the trust dialog accepted, or a Codex
+  project entry with its trust level set to trusted, for a folder under `~/Downloads`,
+  `~/Desktop`, or the home folder itself. Warn.
 - `CFG-UNPARSEABLE`: the JSON or TOML does not parse. JSON is retried once as JSONC (comments
   outside strings and trailing commas removed, VS Code's dialect for `mcp.json`): when that
   parses, the checks run and this finding is info, naming the strict parser's position. Only the

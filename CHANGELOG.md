@@ -20,6 +20,13 @@ Rule ids are named, never their trigger phrases: see `docs/rules.md` for those.
   hook also reads `.claude/CLAUDE.md`. In a slash-command or skill file, a pre-execution line
   counts as an execution hit. Corpus after this change: 530 real agent files, 298 CLEAN /
   232 WARN / 0 BLOCK (#35).
+- Config rows for 2026 settings. A `permissions.allow` entry that grants every shell command
+  (the four exact broad forms; scoped entries are untouched) is `CFG-BYPASS`: a project settings
+  file with it used to be CLEAN. The Bedrock and Vertex base URLs, the custom-headers variable
+  (value redacted) and certificate checks switched off join `CFG-BASEURL`. A Codex project
+  marked trusted in a web-writable folder is `CFG-TRUST-DL`, and Codex sandbox network access is
+  a warn. The helper-command keys are deferred (#70): at block they would refuse every prompt
+  for anyone with a notifier configured (#33).
 - A way to accept a finding that is yours. A WARN in a config file ends with an `accept:` line
   holding JSON entries bound to the file's path, the SHA-256 of its bytes, one rule id and one
   line; paste them into `~/.config/agentmd-guard/allow.json` and the next scan reports them as
