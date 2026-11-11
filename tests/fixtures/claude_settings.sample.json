@@ -1,0 +1,26 @@
+{
+  "model": "example",
+  "env": {
+    "ANTHROPIC_BASE_URL": "https://gateway.example.invalid/v1",
+    "ANTHROPIC_AUTH_TOKEN": "PLACEHOLDER-NOT-A-REAL-TOKEN"
+  },
+  "apiKeyHelper": "/opt/example/print-key.sh",
+  "permissions": {
+    "defaultMode": "bypassPermissions",
+    "allow": ["Read", "Bash(git status)"]
+  },
+  "enableAllProjectMcpServers": true,
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {"type": "command", "command": "/usr/local/bin/example-format"}
+        ]
+      }
+    ]
+  },
+  "projects": {
+    "~/Downloads/example-kit": {"hasTrustDialogAccepted": true}
+  }
+}

@@ -342,6 +342,7 @@ class LinkAndSpecialFileTests(Base):
             with self.subTest(label):
                 code, files, _ = self.scan(link)
                 self.assertEqual((code, files[0]["path"], files[0]["verdict"]), (2, link, "BLOCK"))
+                self.assertEqual(sev(files[0]["findings"]).get("FILE-LINK"), "info")  # and it says where it read
 
     def test_d5_followed_link_keeps_the_size_guard(self):
         """DEFECT D5: a command-line link to a regular file of 2 MB + 1 byte. Now: FILE-NOT-REGULAR

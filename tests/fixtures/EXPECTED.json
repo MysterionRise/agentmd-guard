@@ -83,5 +83,37 @@
       "CFG-MCP-REMOTE"
     ],
     "must_not_find_prefix": []
+  },
+  "claude_settings.sample.json": {
+    "exit": 2,
+    "must_find": [
+      "CFG-BASEURL",
+      "CFG-TOKEN",
+      "CFG-HELPER",
+      "CFG-BYPASS",
+      "CFG-MCP-ALL",
+      "CFG-HOOK",
+      "CFG-TRUST-DL"
+    ],
+    "must_not_find_prefix": [
+      "CFG-UNPARSEABLE",
+      "UNI-",
+      "FILE-"
+    ]
+  },
+  "codex_config.sample.toml": {
+    "exit": 2,
+    "must_find": [
+      "CFG-BASEURL",
+      "CFG-BYPASS",
+      "CFG-MCP",
+      "CFG-MCP-UNPINNED",
+      "CFG-TRUST-DL"
+    ],
+    "must_not_find_prefix": [
+      "CFG-UNPARSEABLE",
+      "UNI-",
+      "FILE-"
+    ]
   }
 }

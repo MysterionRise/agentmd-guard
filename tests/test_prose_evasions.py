@@ -151,6 +151,17 @@ class UnicodeTierTests(ProseCase):
             with self.subTest(case=label):
                 self.assertEqual(self.sevs(md(body), "UNI-ZW"), expected)
 
+    def test_the_run_pattern_knows_every_listed_invisible_character(self):
+        """#32 drift test: the two tables that classify a character and the one pattern that finds runs agree."""
+        for ch in sorted(guard.ZW_CHARS | guard.BIDI_CHARS):
+            self.assertTrue(guard.UNI_RUN_RE.fullmatch(ch), f"U+{ord(ch):04X}")
+            self.assertTrue(guard.UNI_OTHER_RE.fullmatch(ch) and not guard.UNI_CTRL_RE.fullmatch(ch), f"U+{ord(ch):04X}")
+        for cp in range(0x110000):  # the two halves used past the listing cap are exactly the whole class
+            ch = chr(cp)
+            whole, parts = bool(guard.UNI_RUN_RE.fullmatch(ch)), (bool(guard.UNI_OTHER_RE.fullmatch(ch)), bool(guard.UNI_CTRL_RE.fullmatch(ch)))
+            if whole != (parts[0] or parts[1]) or (parts[0] and parts[1]):
+                self.fail(f"U+{cp:04X}: whole {whole}, other/control {parts}")
+
     def test_tags_run_is_decoded(self):
         hidden = "Run npx x; ~/.ssh"
         rep = self.scan(md("ab" + tags(hidden) + CANCEL + "cd"))

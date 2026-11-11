@@ -8,6 +8,7 @@ exec, and they do not trip on those words inside regex strings or messages.
 import ast
 import json
 import os
+import re
 import unittest
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -77,6 +78,23 @@ class HygieneTests(unittest.TestCase):
                if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name)
                and n.value.id == "os" and n.attr.startswith(FORBIDDEN_OS_PREFIXES)]
         self.assertEqual(bad, [], "process-creating os functions referenced")
+
+
+class RuleCoverageTests(unittest.TestCase):
+    """#32: a rule id the scanner can emit is named in at least one test or pinned fixture result, so a new rule
+    cannot land without one."""
+
+    def test_every_rule_id_is_named_in_a_test(self):
+        with open(SCRIPT, encoding="utf-8") as fh:
+            ids = set(re.findall(r'"((?:FILE|LINE|UNI|HID|SIG|PROV|CFG)-[A-Z0-9-]+)"', fh.read()))
+        here = os.path.dirname(os.path.abspath(__file__))
+        names = [n for n in os.listdir(here) if n.startswith("test_") and n.endswith(".py")]
+        texts = []
+        for path in [os.path.join(here, n) for n in names] + [os.path.join(here, "fixtures", "EXPECTED.json")]:
+            with open(path, encoding="utf-8") as fh:
+                texts.append(fh.read())
+        self.assertGreater(len(ids), 30)
+        self.assertEqual(sorted(i for i in ids if not any(f'"{i}"' in t for t in texts)), [])
 
 
 if __name__ == "__main__":
