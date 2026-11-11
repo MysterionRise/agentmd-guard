@@ -81,6 +81,8 @@ Rule ids are named, never their trigger phrases: see `docs/rules.md` for those.
   single downloaded file does not bring LICENSE with it (#53).
 - `make corpus` scans with an empty temporary HOME, so its counts no longer depend on the
   allowlist of whoever runs it (#55).
+- The `test` workflow ends with one job named `test` that succeeds only when all six matrix
+  jobs did: a fixed name for a branch rule to require (#56).
 
 ### Fixed
 

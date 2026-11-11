@@ -47,3 +47,16 @@ jobs:
         run: |
           uv run --no-project --python 3.9 python -I agentmd_guard.py --version || code=$?
           test "${code:-0}" -eq 3
+
+  # One check with a fixed name for a branch ruleset to require: the matrix jobs are named after
+  # their cell, and a required check that matches no job would wait forever. always() matters:
+  # without it a failed matrix skips this job, and a skipped required check counts as passed.
+  all:
+    name: test
+    if: always()
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: All six matrix jobs succeeded
+        run: test "${{ needs.test.result }}" = "success"
