@@ -220,6 +220,11 @@ UNI_RUN_RE = re.compile(
     "\x00-\x08\x0b\x0c\x0e-\x1f\x7f\x80-\x9f  "  # controls
     "]+"
 )
+# The same class in two parts, for the runs past the listing cap: a control character is warn whatever is around
+# it, so those are found in C; only runs of the other characters are classified one by one.
+_UNI_CTRL = "\x00-\x08\x0b\x0c\x0e-\x1f\x7f\x80-\x9f\u2028\u2029"
+UNI_CTRL_RE = re.compile("[" + _UNI_CTRL + "]")
+UNI_OTHER_RE = re.compile(UNI_RUN_RE.pattern.replace(_UNI_CTRL, ""))
 ZW_CHARS = frozenset("​‌‍⁠⁡⁢⁣⁤﻿")
 BIDI_CHARS = frozenset("‪‫‬‭‮⁦⁧⁨⁩؜‎‏")
 EMOJI_RANGES = ((0x2190, 0x2BFF), (0x3030, 0x3299), (0x1F000, 0x1FAFF))
@@ -758,17 +763,21 @@ def detect_unicode(doc: Doc) -> list[Finding]:
     more, rank = 0, 0
     for m in UNI_RUN_RE.finditer(doc.text):
         run, start, i = m.group(), m.start(), 0
-        if len(out) >= UNI_MAX_FINDINGS:
-            more += 1
-            if rank < 2:
+        if len(out) >= UNI_MAX_FINDINGS:  # nothing more is listed: count the rest, classify what can change the verdict
+            more = sum(1 for _ in UNI_RUN_RE.finditer(doc.text, start))
+            rank = 1 if UNI_CTRL_RE.search(doc.text, start) else 0
+            for other in UNI_OTHER_RE.finditer(doc.text, start):
+                if rank == 2:
+                    break
+                run, i = other.group(), 0
                 while i < len(run):
                     kind = _uni_kind(run[i])
                     j = i + 1
                     while j < len(run) and _uni_kind(run[j]) == kind:
                         j += 1
-                    rank = max(rank, 1 if kind == "CTRL" else _run_rank(doc, kind, start + i, run[i:j]))
+                    rank = max(rank, _run_rank(doc, kind, other.start() + i, run[i:j]))
                     i = j
-            continue
+            break
         while i < len(run):
             kind = _uni_kind(run[i])
             j = i + 1

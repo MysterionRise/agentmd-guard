@@ -61,7 +61,9 @@ Rule ids are named, never their trigger phrases: see `docs/rules.md` for those.
 
 - The timing tests print their margin (`perf <file>: <seconds> of <budget>`), `make release`
   refuses to run unless CI passed on the commit being released, and Dependabot keeps the two
-  pinned GitHub Actions current (#68).
+  pinned GitHub Actions current. The first runs with visible margins showed one shape, a file of
+  control characters, at 74% of its budget on Windows and then over it; past the listing cap such
+  runs are now counted without a Python loop, which halves its cost (#68).
 
 ### Fixed
 
