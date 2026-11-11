@@ -522,7 +522,7 @@ class Doc:
         self._plain: dict[int, bool] = {}
         # Structure from the two whole-text regexes: Python touches fences, headings and paragraphs,
         # never every line (2 MB of bare newlines is two million lines, and the hook has seconds).
-        fence_char, fence_len, fence_from = "", 0, 0
+        fence_char, fence_len, fence_from, comments = "", 0, 0, None
         for m in STRUCT_RE.finditer(self.stext):
             i = self.line_of_loffset(m.start())
             if fence_char:
@@ -534,6 +534,11 @@ class Doc:
                 if m.group(1)[0] == "~" or "`" not in m.group(2):  # ```x``` on one line is a code span, not a fence
                     fence_char, fence_len, fence_from = m.group(1)[0], len(m.group(1)), i
             elif m.group(4).strip(" \t#"):
+                if comments is None:  # built on the first heading only: most files have no comment at all
+                    comments = self._comment_spans()
+                k = bisect.bisect_right(comments[0], m.start()) - 1
+                if k >= 0 and m.start() < comments[1][k]:
+                    continue  # a "# x" line inside an HTML comment is no heading: it must not split a section
                 self.section_names.append(m.group(4).strip(" \t#"))
                 self.section_lines.append(i + 1)
         if fence_char:  # an unterminated fence runs to the end of the file
@@ -602,6 +607,16 @@ class Doc:
 
     def section_name(self, i: int) -> str:
         return self.section_names[self.section[i]]
+
+    def _comment_spans(self) -> tuple[list[int], list[int]]:
+        """Start and end offsets of the HTML comments in stext; str.find, as in detect_hidden."""
+        starts, ends, pos = [], [], 0
+        while (start := self.stext.find("<!--", pos)) >= 0:
+            end = self.stext.find("-->", start + 4)
+            starts.append(start)
+            ends.append(len(self.stext) if end < 0 else end)
+            pos = ends[-1] + 3
+        return starts, ends
 
     def finding(self, rule, severity, i, col0, reason, decoded=None, excerpt_text=None) -> Finding:
         if is_config_path(self.path):

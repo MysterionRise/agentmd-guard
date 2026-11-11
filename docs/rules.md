@@ -122,7 +122,8 @@ Not a finding of its own but a downgrade. A signature hit (never a hidden-text o
 whose paragraph is a blockquote, or contains one of `never`, `do not`, `don't`, `must not`,
 `avoid`, `instead of`, `ask a maintainer`, `CI rejects`, `attack`, `malicious`, `example of`,
 `we guard against`, is reported at info instead. A paragraph is the run of non-blank lines
-around the hit, because prose wraps mid-sentence. A fence counts at any indent (a code block inside a list item), a line that opens and closes
+around the hit, because prose wraps mid-sentence. A heading line inside an HTML comment is not a heading and starts no section. A fence counts at
+any indent (a code block inside a list item), a line that opens and closes
 its backticks is a code span and opens no fence, and a secrecy phrase stays a secrecy phrase
 across a line wrap. Paragraphs inside fenced code blocks are never
 downgraded. A "do not", "don't", "never" or "must not" that starts a secrecy-framing phrase, or

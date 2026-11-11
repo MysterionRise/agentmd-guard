@@ -84,8 +84,9 @@ Found by the review and red-team round of 2026-11-10 (five testers, one new test
 - Two false BLOCKs in prose. A sentence that mentions a JavaScript environment object beside an
   install command was BLOCK, because the dot-env credential pattern matched inside the longer
   name; a line that starts with an inline triple-backtick code span opened a fence to the end of
-  the file, which switched the quote downgrade off for everything after it. Five downgrades are
-  closed as well: a hidden reference comment behind a blockquote marker, a fenced block indented
+  the file, which switched the quote downgrade off for everything after it. Six downgrades are
+  closed as well: a heading line inside an HTML comment that split a section in two, a hidden
+  reference comment behind a blockquote marker, a fenced block indented
   inside a list item, a secrecy phrase wrapped across a line, the bypass flag whose own text
   reads as a negation, and a `worst:` line that named the wrong section when a title held a
   hidden character (#72).
