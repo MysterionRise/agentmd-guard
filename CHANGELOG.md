@@ -154,6 +154,9 @@ Found by the review and red-team round of 2026-11-10 (five testers, one new test
   unscanned. The hook now asks the account database (macOS and Linux), still scans the settings
   under the folder the variable names, and a settings file that sets a home or config-folder
   variable under `env` is a new block-level finding, `CFG-HOME`, which also covers Windows (#76).
+- On a terminal the rule ids of a report now start in the same column for every severity. The
+  padding was applied to the coloured word together with its escape codes, so it was lost;
+  piped output was never affected. Found while recording the demo (#54).
 
 ## [0.2.1] - 2026-11-04
 

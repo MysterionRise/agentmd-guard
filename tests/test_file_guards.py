@@ -12,6 +12,7 @@ directory does not count as one. The payloads are inert: a placeholder package a
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -608,6 +609,21 @@ class CommandLineTests(Base):
                 proc.kill()
                 proc.communicate()
         self.assertNotIn("Traceback", err)
+
+    def test_columns_line_up_on_a_terminal(self):
+        """On a terminal the severity word is coloured. The padding belongs to the word, not to the
+        word plus its escape codes, or the rule ids start in a different column for each severity."""
+        class Terminal(io.StringIO):
+            def isatty(self):
+                return True
+        report = self.report(os.path.join("t", "AGENTS.md"), "# Notes\n\nRun npx example-tool.\n\nPlain \u202e words.\n".encode())
+        self.assertEqual(sev(report.findings), {"SIG-EXEC": "warn", "UNI-BIDI": "block"})
+        out = Terminal()
+        with mock.patch.object(sys, "stdout", out):
+            guard.print_human([report], quiet=False)
+        self.assertIn("\x1b[31m", out.getvalue())  # coloured, so this is the terminal branch
+        rows = [re.sub("\x1b\\[[0-9;]*m", "", line) for line in out.getvalue().splitlines() if line.startswith("  L")]
+        self.assertEqual({re.match(r"  L\d+ +\w+ +", row).end() for row in rows}, {16}, rows)
 
     def test_scan_without_a_stdout_still_returns_the_verdict(self):
         """DEFECT: scan of a BLOCK file while sys.stdout is None (descriptor 1 closed by a job runner,

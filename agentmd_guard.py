@@ -1629,7 +1629,7 @@ def print_human(reports: list[FileReport], quiet: bool, limit: int | None = None
                     label = labels.get(clean(current))
                     print(f"  [{clean(current)}]" + (f"  combination rule ({label}): block" if label else ""))
                 where = f"L{f.line}" if f.line else "-"
-                row = f"  {where:<6} {paint(f.severity, f.severity, tty):<6} {f.rule:<16} {clean(f.reason)}"
+                row = f"  {where:<6} {paint(f.severity.ljust(6), f.severity, tty)} {f.rule:<16} {clean(f.reason)}"
                 if f.excerpt:
                     row += f"  | {clean(f.excerpt)}"
                 if f.decoded is not None:
