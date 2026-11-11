@@ -39,6 +39,10 @@ Rule ids are named, never their trigger phrases: see `docs/rules.md` for those.
   `hook --install` scans your configuration first and shows what would refuse every prompt. If
   you have hooks of your own, read "Before you install" in the README (#61).
 
+- The timing tests print their margin (`perf <file>: <seconds> of <budget>`), `make release`
+  refuses to run unless CI passed on the commit being released, and Dependabot keeps the two
+  pinned GitHub Actions current (#68).
+
 ### Fixed
 
 Found by the review and red-team round of 2026-11-10 (five testers, one new test file each).

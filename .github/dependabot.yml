@@ -1,0 +1,12 @@
+# The scanner has no dependencies. This only keeps the SHA-pinned actions in workflows/test.yml current.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: ci
+    groups:
+      actions:
+        patterns: ["*"]

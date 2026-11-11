@@ -173,6 +173,7 @@ class HookTests(unittest.TestCase):
                                   env=env, capture_output=True, encoding="utf-8", errors="replace", timeout=60)
             elapsed = time.perf_counter() - start
         self.assertEqual((proc.returncode, proc.stdout), (0, ""), proc.stderr)
+        print(f"perf hook on three 2 MB files: {elapsed:.2f}s of 4.5s", file=sys.stderr)
         self.assertLess(elapsed, 4.5, f"hook took {elapsed:.2f}s")
 
     @unittest.skipUnless(os.name == "posix", "closing descriptor 0 needs preexec_fn")

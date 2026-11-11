@@ -153,6 +153,7 @@ class PerformanceTests(ScannerTestCase):
                                   capture_output=True, encoding="utf-8", errors="replace", timeout=120)
             elapsed = time.perf_counter() - start
         self.assertIn(proc.returncode, (0, 1, 2), proc.stderr)
+        print(f"perf {filename}: {elapsed:.2f}s of {budget:.1f}s", file=sys.stderr)  # the margin, visible in CI logs (#68)
         self.assertLess(elapsed, budget, f"{filename}: scan took {elapsed:.2f}s")
         return proc.returncode, proc.stdout
 
@@ -170,6 +171,7 @@ class PerformanceTests(ScannerTestCase):
         findings = self.findings_of(data, path, out, err)
         rules = [f.get("rule") for f in findings]
         self.assertNotIn("FILE-TOO-LARGE", rules, "2 MB file must be scanned, not skipped")
+        print(f"perf {filename}: {elapsed:.2f}s of 1.0s", file=sys.stderr)
         self.assertLess(elapsed, 1.0, f"{filename}: scan took {elapsed:.2f}s")
 
     @staticmethod
