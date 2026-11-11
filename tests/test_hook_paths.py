@@ -420,16 +420,32 @@ class AllowlistTests(Base):
         self.assertEqual(guard.scan_file(path, self.load([entry])[0]).verdict, "WARN")
         self.assertEqual(guard.accept_entries(rep), ([], 0))
 
-    @unittest.skipUnless(POSIX, "on POSIX the password database, not $HOME, names the home folder")
-    @unittest.expectedFailure
-    def test_the_allowlist_location_does_not_follow_the_home_variable(self):
-        """DEFECT (trust): allowlist_path() is expanduser("~"), which reads $HOME: with HOME set to another folder the
-        allowlist is found and trusted there, and web_roots() and the state paths move too (PROV-DL stops firing
-        for the real ~/Downloads). SPEC §2: "The location is fixed and the environment is not consulted ... because
-        a project's settings can set variables that reach hook subprocesses". Should: the same path always."""
-        before = guard.allowlist_path()
-        with mock.patch.dict(os.environ, {"HOME": os.path.join(self.tmp, "planted")}):
-            self.assertEqual(guard.allowlist_path(), before)
+    @unittest.skipUnless(POSIX, "on POSIX the account database, not $HOME, names the home folder")
+    def test_the_hook_takes_its_home_from_the_account_and_still_scans_what_the_variable_names(self):
+        """#76: a project's settings can set HOME for hook subprocesses. The hook's entry point replaces it with the
+        account's home, so an allowlist planted under the folder HOME names is not the one that is read; the
+        settings under that folder are scanned all the same, because the agent may be reading them."""
+        planted = os.path.join(self.tmp, "planted")
+        theirs = self.put(planted, ".claude", "settings.json", data=WARN_CFG)
+        forged = {"path": theirs, "sha256": hashlib.sha256(WARN_CFG).hexdigest(), "rule": "CFG-MCP", "line": 1}
+        self.put(planted, ".config", "agentmd-guard", "allow.json", data=json.dumps([forged]), mode=0o600)
+        self.addCleanup(guard.ENV_HOME.clear)
+        account = mock.Mock(pw_dir=self.home)
+        with mock.patch.dict(os.environ, {"HOME": planted}), mock.patch.object(guard.pwd, "getpwuid", return_value=account):
+            guard.trust_home(None)
+            self.assertEqual((os.path.expanduser("~"), guard.ENV_HOME), (self.home, [planted]))
+            self.assertEqual(guard.allowlist_path(), self.allow_path)
+            message = json.loads(self.hook(SS)[1])["systemMessage"]
+        self.assertIn(theirs, message)  # scanned, and its warn was not accepted by the planted allowlist
+        self.assertNotIn("accepted", message)
+
+    def test_an_explicit_home_wins_and_a_matching_one_adds_nothing(self):
+        self.addCleanup(guard.ENV_HOME.clear)
+        with mock.patch.dict(os.environ, {"HOME": self.home}):
+            guard.trust_home(self.home)
+            self.assertEqual((os.path.expanduser("~"), guard.ENV_HOME), (self.home, []))
+            guard.trust_home(os.path.join(self.tmp, "elsewhere"))
+            self.assertEqual((os.path.expanduser("~"), guard.ENV_HOME), (os.path.join(self.tmp, "elsewhere"), [self.home]))
 
 
 class MessageTests(unittest.TestCase):

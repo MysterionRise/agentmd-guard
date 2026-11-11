@@ -239,6 +239,8 @@ What an entry means, and why it is safe to have:
   because a project's settings can set environment variables that reach hook
   subprocesses. For the same reason the hook ignores `AGENTMD_GUARD_NO_PROV`,
   which turns provenance rules off for `scan` and `state` only.
+- The hook looks for this file in your account's home folder, whatever `$HOME` says: a project's
+  settings can set environment variables for hooks, so the variable is not trusted with it.
 - Nothing writes this file but you. `hook --install` remains the only command
   that writes outside the repository.
 
@@ -382,6 +384,7 @@ reaches block only through the combination.
 | `CFG-MCP-REMOTE` | a remote MCP server whose host is not on the URL allow-list (the host is reported, never the URL) | warn |
 | `CFG-BASEURL` | Claude Code base URL, proxy and extra-CA variables under `env`, in any letter case; any Codex base URL key whose host is not OpenAI's | block |
 | `CFG-TOKEN` | Claude Code auth token and API key variables under `env` (value redacted) | block |
+| `CFG-HOME` | a home or config-folder variable under `env`: it moves where the agent and its hooks look for their settings | block |
 | `CFG-HELPER` | the API key helper setting (value redacted), or a Node options variable that preloads code | block |
 | `CFG-BYPASS` | Claude Code's permission-bypass default mode or unsandboxed-commands switch; Codex approval policy set to never ask, or sandbox mode set to its full-access value | block |
 | `CFG-HOOK` | every registered hook, wherever its script lives (this script's own entry excepted) | warn, which you can accept; block when the command downloads and runs code, names a path in a folder the web can write to, or carries inline code |

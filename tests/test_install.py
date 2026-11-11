@@ -265,9 +265,9 @@ class PreservationTests(Base):
         is not altered beyond the three entries (SPEC 3.3 step 3: merge means append); the hook still exits 0."""
         self.seed(b'{\n  "note": "a\\u202eb"\n}\n')
         event = json.dumps({"hook_event_name": "UserPromptSubmit", "cwd": self.home})
-        before = self.cli("hook", stdin=event).returncode
+        before = self.cli("hook", "--home", self.home, stdin=event).returncode  # the hook ignores $HOME (#76)
         self.ok(self.install())
-        self.assertEqual((before, self.cli("hook", stdin=event).returncode), (0, 0))
+        self.assertEqual((before, self.cli("hook", "--home", self.home, stdin=event).returncode), (0, 0))
 
 
 class IdempotenceTests(Base):
@@ -432,7 +432,7 @@ class InstalledCommandTests(Base):
         entry = self.installed_entry()  # asserted there: the recorded interpreter, -I, this script, hook
         env = dict(os.environ, HOME=self.home, USERPROFILE=self.home)
         for event in EVENTS[:2]:
-            proc = subprocess.run([entry["command"], *entry["args"]], env=env, cwd=self.home,
+            proc = subprocess.run([entry["command"], *entry["args"], "--home", self.home], env=env, cwd=self.home,
                                   input=json.dumps({"hook_event_name": event, "cwd": self.home}),
                                   capture_output=True, encoding="utf-8", errors="replace", timeout=60)
             self.assertEqual((proc.returncode, proc.stdout), (0, ""), event + proc.stderr)

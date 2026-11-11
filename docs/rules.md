@@ -163,11 +163,13 @@ is recognised whatever its folder, letter case, extension or version digits. A p
 A server started with `npx` or `uvx` whose first package argument carries no `@version` (or
 `==version`; a dist-tag such as `@latest` is not a version): `npx -y some-package` and a bare `npx some-package` alike. Warn.
 
-## Config checks: base URL, token, helper (CFG-BASEURL, CFG-TOKEN, CFG-HELPER)
+## Config checks: base URL, token, helper, home (CFG-BASEURL, CFG-TOKEN, CFG-HELPER, CFG-HOME)
 
 Under a Claude Code `env` table, in any letter case: `ANTHROPIC_BASE_URL`, `HTTP_PROXY`,
 `HTTPS_PROXY`, `ALL_PROXY` or `NODE_EXTRA_CA_CERTS` is `CFG-BASEURL` (block);
-`ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_API_KEY` is `CFG-TOKEN` (block, value redacted). A
+`ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_API_KEY` is `CFG-TOKEN` (block, value redacted); `HOME`,
+`USERPROFILE`, `XDG_CONFIG_HOME`, `CLAUDE_CONFIG_DIR` or `CODEX_HOME` is `CFG-HOME` (block): it
+moves where the agent and its hooks look for their settings. A
 top-level `apiKeyHelper` (value redacted), or `NODE_OPTIONS` carrying a preload flag
 (`--require`, `-r`, `--import`, `--loader`, `--experimental-loader`), is `CFG-HELPER` (block).
 Other `NODE_OPTIONS` values are not reported. In a Codex

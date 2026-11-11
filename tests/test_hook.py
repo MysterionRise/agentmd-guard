@@ -54,7 +54,7 @@ class HookTests(unittest.TestCase):
             env = dict(os.environ, HOME=home, USERPROFILE=home, **(env_extra or {}))
             event = {"hook_event_name": event_name, "cwd": project, **(extra or {})}
             proc = subprocess.run(
-                [sys.executable, "-I", SCRIPT, "hook"],
+                [sys.executable, "-I", SCRIPT, "hook", "--home", home],  # the hook ignores $HOME (#76)
                 input=json.dumps(event, ensure_ascii=False),  # as Node's JSON.stringify sends it: raw UTF-8
                 env=env, capture_output=True, encoding="utf-8", errors="replace", timeout=30,
             )
@@ -65,7 +65,7 @@ class HookTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             env = dict(os.environ, HOME=tmp, USERPROFILE=tmp)
             kwargs = {"preexec_fn": lambda: os.close(0)} if close_stdin else {"input": stdin_text}
-            proc = subprocess.run([sys.executable, "-I", SCRIPT, "hook"], cwd=tmp, env=env, capture_output=True,
+            proc = subprocess.run([sys.executable, "-I", SCRIPT, "hook", "--home", tmp], cwd=tmp, env=env, capture_output=True,
                                   encoding="utf-8", errors="replace", timeout=30, **kwargs)
         return proc.returncode, proc.stdout, proc.stderr
 
@@ -168,7 +168,7 @@ class HookTests(unittest.TestCase):
                     fh.write(b"\n" * (2 * 1024 * 1024))
             env = dict(os.environ, HOME=home, USERPROFILE=home)
             start = time.perf_counter()
-            proc = subprocess.run([sys.executable, "-I", SCRIPT, "hook"],
+            proc = subprocess.run([sys.executable, "-I", SCRIPT, "hook", "--home", home],
                                   input=json.dumps({"hook_event_name": "UserPromptSubmit", "cwd": project}),
                                   env=env, capture_output=True, encoding="utf-8", errors="replace", timeout=60)
             elapsed = time.perf_counter() - start

@@ -151,6 +151,15 @@ class SettingsRules(ConfigCase):
             with self.subTest(config=config):
                 self.assertEqual(self.hits(config, name), expected)
 
+    def test_a_settings_file_that_moves_the_home_folder_blocks(self):
+        """#76: these variables decide where the agent and its hooks look for settings and for the allowlist."""
+        for key in ("HOME", "USERPROFILE", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "home", "Claude_Config_Dir"):
+            with self.subTest(key=key):
+                self.assertEqual(self.hits({"env": {key: "/somewhere/else"}}), [("CFG-HOME", "block")])
+        for config in ({"env": {"HOMEBREW_PREFIX": "/opt/homebrew"}}, {"other": {"env": {"HOME": "/x"}}},
+                       {"mcpServers": {"srv": {"command": "node", "env": {"HOME": "/x"}}}}):
+            self.assertNotIn("CFG-HOME", [rule for rule, _ in self.hits(config)], config)
+
     def test_token_and_api_key_helper_block_with_the_value_redacted(self):
         for config, rule in (({"env": {"ANTHROPIC_AUTH_TOKEN": SECRET}}, "CFG-TOKEN"), ({"env": {"ANTHROPIC_API_KEY": SECRET}}, "CFG-TOKEN"),
                              ({"env": {"anthropic_api_key": SECRET}}, "CFG-TOKEN"), ({"apiKeyHelper": "/opt/h.sh " + SECRET}, "CFG-HELPER")):

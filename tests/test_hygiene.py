@@ -20,6 +20,7 @@ ALLOWED_MODULES = {
     "hashlib",  # --version hashes the script's own bytes; never scanned content
     "itertools", "operator",  # accumulate/add: line offsets without a Python loop over two million lines
     "shlex",  # quotes the paths in the copy-paste commands the hook prints; never runs anything
+    "pwd",  # the account's home folder for the hook, so $HOME cannot move the allowlist; a lookup, nothing is run
 }
 # Builtins that run code or import by name, which would get around the list above.
 FORBIDDEN_BUILTINS = {"eval", "exec", "compile", "__import__"}

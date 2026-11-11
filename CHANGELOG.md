@@ -111,6 +111,12 @@ Found by the review and red-team round of 2026-11-10 (five testers, one new test
   with nothing of ours installed changes nothing; the printed diff hides a helper command that
   contains quotes and masks secret-looking values; a Windows-style venv records the base
   interpreter (#75).
+- The hook no longer takes its home folder from `$HOME`. A project's settings can set environment
+  variables for hook subprocesses; with `HOME` pointed at a folder of its own, a repository could
+  have its own allowlist read and trusted (warn-level findings only) and your real settings left
+  unscanned. The hook now asks the account database (macOS and Linux), still scans the settings
+  under the folder the variable names, and a settings file that sets a home or config-folder
+  variable under `env` is a new block-level finding, `CFG-HOME`, which also covers Windows (#76).
 
 ## [0.2.1] - 2026-11-04
 

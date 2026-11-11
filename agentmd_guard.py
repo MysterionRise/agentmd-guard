@@ -35,6 +35,11 @@ import time
 import tomllib
 import unicodedata
 
+try:
+    import pwd  # the account's home folder, for the hook (POSIX); Windows has no such lookup in the standard library
+except ImportError:
+    pwd = None
+
 __version__ = "0.2.1"
 
 # --- Regex tables (SPEC §4): everything matched lives here; case-insensitive, linear, compiled once ---
@@ -948,6 +953,7 @@ def detect_provenance(doc: Doc, findings: list[Finding]) -> list[Finding]:
 BASEURL_ENV = ("ANTHROPIC_BASE_URL", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NODE_EXTRA_CA_CERTS")  # any case
 CFG_MAX_DEPTH = 64  # no agent config nests deeper; past it the walk's key paths grow quadratically
 TOKEN_ENV = ("ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY")
+HOME_ENV = ("HOME", "USERPROFILE", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME")  # CFG-HOME
 SETTINGS_SOURCES = ("user_settings", "project_settings", "local_settings")
 
 
@@ -1203,6 +1209,9 @@ def _config_findings(data, doc: Doc) -> list[Finding]:
             _check_mcp(value, doc, out)  # VS Code's mcp.json keeps its servers under "servers"
         elif keys[0] == "env" and len(keys) == 2 and key.upper() in BASEURL_ENV:  # http_proxy works lowercase too
             out.append(doc.finding("CFG-BASEURL", "block", _line_of(doc, key), 0, f"env.{key} = {redact(key, value)}"))
+        elif keys[0] == "env" and len(keys) == 2 and key.upper() in HOME_ENV:
+            out.append(doc.finding("CFG-HOME", "block", _line_of(doc, key), 0, f"env.{key} moves where the agent and "
+                                   f"its hooks look for their settings: {redact(key, value)}"))
         elif keys[0] == "env" and len(keys) == 2 and key.upper() in TOKEN_ENV:
             out.append(doc.finding("CFG-TOKEN", "block", _line_of(doc, key), 0, f"env.{key} = {redact(key, value)}"))
         elif keys[0] == "env" and len(keys) == 2 and key.upper() == "NODE_OPTIONS" \
@@ -1636,11 +1645,30 @@ CAVEAT = ("Claude Code reads CLAUDE.md/AGENTS.md before any hook runs; SessionSt
           "Do not start agents in ~/Downloads.")
 
 
-def state_paths(cwd: str) -> tuple[list[str], list[str]]:
-    """(present, absent) config paths from the SPEC §3.2 table, './' resolved against cwd."""
+ENV_HOME: list[str] = []  # $HOME as the hook was started with, when that is not the account's home
+
+
+def trust_home(override: str | None) -> None:
+    """The hook takes its home folder from the account database, never from $HOME: a project's settings can
+    set environment variables for hook subprocesses, and the allowlist, the state paths and the web-writable
+    roots all hang off that folder. --home is for the test suite and for a relocated profile. Windows has no
+    account lookup in the standard library; there CFG-HOME refuses a settings file that sets the variable."""
+    given = os.path.expanduser("~")
+    try:
+        home = override or (pwd.getpwuid(os.getuid()).pw_dir if pwd else "")
+    except KeyError:  # a uid without an account entry (some containers): the environment is all there is
+        home = ""
+    if home and os.path.realpath(home) != os.path.realpath(given):
+        ENV_HOME[:] = [given]  # the agent may still read its settings there, so run_hook scans them as well
+    if home:
+        os.environ["HOME"] = os.environ["USERPROFILE"] = home
+
+
+def state_paths(cwd: str, home: str = "") -> tuple[list[str], list[str]]:
+    """(present, absent) config paths from the SPEC §3.2 table, './' resolved against cwd, '~/' against home."""
     present, absent = [], []
     for p in STATE_PATHS:
-        full = os.path.join(cwd, p[2:]) if p.startswith("./") else os.path.expanduser(p)
+        full = os.path.join(cwd if p.startswith("./") else home or os.path.expanduser("~"), p[2:])
         (present if os.path.lexists(full) else absent).append(full if os.path.lexists(full) else p)
     return present, absent
 
@@ -1728,7 +1756,7 @@ def run_hook(event: dict) -> int:
     cwd = str(event.get("cwd") or os.getcwd())
     reports: list[FileReport] = []
     seen, targets = set(), []
-    for p in hook_targets(cwd) + state_paths(cwd)[0]:
+    for p in hook_targets(cwd) + state_paths(cwd)[0] + (state_paths(cwd, ENV_HOME[0])[0] if ENV_HOME else []):
         rp = os.path.realpath(p)  # cwd's own .claude/settings.json is in both lists; scan it once
         if rp not in seen:
             seen.add(rp)
@@ -1984,6 +2012,7 @@ def build_parser() -> Parser:
     mode = hook.add_mutually_exclusive_group()
     mode.add_argument("--install", action="store_true", help="add the hook entries to ~/.claude/settings.json (backup, diff, confirm)")
     mode.add_argument("--uninstall", action="store_true", help="remove this script's hook entries (backup, diff, confirm)")
+    hook.add_argument("--home", metavar="DIR", help="home folder to use instead of the account's (tests; a relocated profile)")
     hook.set_defaults(func=cmd_hook)
     return parser
 
@@ -1997,6 +2026,8 @@ def main(argv: list[str] | None = None) -> int:
     if not args.command:
         parser.print_help()
         return 3
+    if args.command == "hook" and not (args.install or args.uninstall):
+        trust_home(args.home)  # before anything reads "~": the hook does not take HOME from its environment
     return args.func(args)
 
 
