@@ -70,6 +70,11 @@ Rule ids are named, never their trigger phrases: see `docs/rules.md` for those.
   trigger, unlisted download-and-run and hidden-text forms, what an accepted hook does and does
   not bind, helper commands not yet checked, and the Windows home-folder limitation (#52).
 
+- The README's first screen now says what the tool assumes, what CLEAN does not promise, and that
+  this is a 0.x release; a "Without Claude Code" section has a shell function and a pre-commit
+  entry for other agents; the scanner file carries an SPDX line and the copyright notice, since a
+  single downloaded file does not bring LICENSE with it (#53).
+
 ### Fixed
 
 Found by the review and red-team round of 2026-11-10 (five testers, one new test file each).

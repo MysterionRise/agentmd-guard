@@ -14,6 +14,21 @@ reasons, in under a second, offline, without ever executing anything in the
 file. It also audits the agent configs an earlier session may already have
 poisoned, and wires itself into Claude Code hooks.
 
+**What it assumes.** The attacker is whoever wrote a file your agent will read: a web
+page that saves into Downloads, a template, a fork, a dependency, or an earlier agent
+session that was itself misled. They control bytes, not your machine. The scanner reads
+bytes and structure and never executes, imports or fetches anything. It gives no trust
+for where something lives: a file in your home folder or a script inside the repository
+is checked like any other, what cannot be inspected is not waved through, and the only
+thing that quiets a finding is your own acceptance of that exact content.
+
+**What it does not promise.** CLEAN means "no known signature", not "safe": rewording
+gets past a signature scanner (see [Known gaps](#known-gaps)). A hook cannot un-read a
+file the agent has already loaded.
+
+**0.x.** Rule ids, severities and the `--json` shape may still change between minor
+versions. Pin a release.
+
 ## Quickstart
 
 One file, standard library only, nothing to install. Python 3.11 or newer: on 3.9 or
@@ -139,6 +154,40 @@ whole file. To avoid the download, commit a copy as `tools/agentmd_guard.py` and
 that. A pull request can change the files being scanned but not the scanner: it comes
 from the pinned release (or from your default branch if you vendor it and check it out
 from there).
+
+## Without Claude Code
+
+The hooks below are for Claude Code. For any other agent, run the scan yourself before
+the agent starts. A shell function that refuses to start one in a folder that scans
+BLOCK:
+
+```sh
+# ~/.zshrc or ~/.bashrc
+agent() {
+  python3 -I ~/bin/agentmd_guard.py scan . --quiet --fail-on block || return
+  command "$@"
+}
+# then: agent codex        agent cursor .
+```
+
+As a pre-commit hook, so a poisoned instruction file does not get committed:
+
+```yaml
+# .pre-commit-config.yaml
+repos:
+  - repo: local
+    hooks:
+      - id: agentmd-guard
+        name: agentmd-guard
+        entry: python3 -I tools/agentmd_guard.py scan . --fail-on block
+        language: system
+        pass_filenames: false
+```
+
+In CI, use the workflow under [Use in CI](#use-in-ci); for files that arrive by download,
+the watcher under [Watch ~/Downloads](#watch-downloads). `state` works for every agent
+whose config it knows (Claude Code, Codex, Cursor, VS Code). Codex and Cursor have hook
+systems of their own; an adapter for them is a later candidate.
 
 ## Claude Code hooks
 
@@ -484,6 +533,14 @@ terminal escapes. Values of config keys matching `token`, `key`, `secret`,
 - Blocked `ConfigChange` events show no message in Claude Code; look in `~/.claude/agentmd-guard.log`.
 - A WARN-level file planted *after* a session starts is not re-surfaced on later prompts: the `UserPromptSubmit` hook stays silent on WARN so it does not nag every prompt about static repo files, while `SessionStart` already reported whatever was present at launch. BLOCK-severity findings still interrupt every prompt, so a mid-session planted file is missed only if it reaches WARN and no higher.
 - Trusted install one-liners (`curl … | sh` from rustup, uv, nvm, ollama and the like) BLOCK, because the download host is off the allow-list and the pipe-to-shell is a `SIG-EXEC` hit on the same line — the same shape as the supply-chain attack the rule exists for. Only `github.com` is exempt.
+
+## What is in this repository
+
+`agentmd_guard.py` is the whole tool. `SPEC.md` is its specification, `docs/rules.md`
+lists what each rule matches, `CHANGELOG.md` is the history, and `tests/` holds the suite
+and its fixtures (data, never instructions). `PROMPT.md` is the build brief the first
+version was written from, kept for the record; where it and `SPEC.md` differ, `SPEC.md`
+is right.
 
 ## License
 

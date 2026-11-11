@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Konstantin Perikov
 """agentmd-guard: is it safe to let a coding agent read these instruction files?
 
 One standard-library file. Scans AGENTS.md / CLAUDE.md style instruction files and agent
