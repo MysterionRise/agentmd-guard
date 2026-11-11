@@ -177,7 +177,6 @@ class StartingStateTests(Base):
                     self.assertNotIn(TOKEN, proc.stdout + proc.stderr)  # SPEC 2: line and column only
                     self.assertNotIn("\x1b", proc.stdout + proc.stderr)
 
-    @unittest.expectedFailure
     def test_event_whose_value_is_not_a_list_is_refused_without_a_traceback(self):
         """DEFECT: crash. Input {"hooks": {"SessionStart": {"matcher": "startup"}}}, install. Now: AttributeError
         traceback ('dict' object has no attribute 'extend'), exit 1. Should: abort with exit 3 like any other
@@ -185,7 +184,6 @@ class StartingStateTests(Base):
         original = self.seed(b'{"hooks": {"SessionStart": {"matcher": "startup"}}}\n')
         self.refused(self.install(), original)
 
-    @unittest.expectedFailure
     def test_matcher_whose_hooks_is_null_does_not_crash_install(self):
         """DEFECT: crash. Input {"hooks": {"SessionStart": [{"matcher": "startup", "hooks": null}]}}, install.
         Now: TypeError traceback ('NoneType' object is not iterable), exit 1. Should: install beside it or abort
@@ -195,7 +193,6 @@ class StartingStateTests(Base):
         self.assertIn(proc.returncode, (0, 3), proc.stderr)
         self.assertEqual(self.data()["hooks"]["SessionStart"][0], {"matcher": "startup", "hooks": None})
 
-    @unittest.expectedFailure
     def test_uninstall_keeps_an_event_value_that_is_not_a_list(self):
         """DEFECT: data-loss. Input {"hooks": {"PreToolUse": {"matcher": "Bash"}}}, uninstall, y. Now: the
         user's PreToolUse value, then "hooks", is deleted and the file rewritten as {}. Should: nothing to change,
@@ -204,7 +201,6 @@ class StartingStateTests(Base):
         self.uninstall()
         self.assertEqual(self.raw(), original)
 
-    @unittest.expectedFailure
     def test_uninstall_with_nothing_installed_keeps_empty_hook_groups(self):
         """DEFECT: data-loss. Input {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": []}]}}, none of it
         ours, uninstall, y. Now: the group, the event and "hooks" are removed, the file is rewritten as {} and a
@@ -262,7 +258,6 @@ class PreservationTests(Base):
         self.assertIn("/opt/elsewhere/agentmd_guard.py", proc.stdout)
         self.assertNotIn("\x1b", proc.stdout + proc.stderr)
 
-    @unittest.expectedFailure
     def test_escaped_bidi_character_is_not_rewritten_raw_into_a_blocking_file(self):
         """DEFECT: lockout. Input {"note": "a\\u202eb"} (the six-character escape; the file scans CLEAN), install,
         y. Now: the whole file is re-serialised with ensure_ascii=False, a raw U+202E lands in settings.json, the
@@ -324,7 +319,6 @@ class BackupTests(Base):
                     modes = [stat.S_IMODE(os.lstat(os.path.join(self.claude, n)).st_mode) for n in self.names()]
                     self.assertEqual(modes, [mode, mode])
 
-    @unittest.expectedFailure
     def test_backup_of_a_crlf_file_is_byte_identical(self):
         """DEFECT: data-loss. Input b'{\\r\\n  "theme": "dark"\\r\\n}\\r\\n', install, y. Now: the backup is written
         from the decoded, newline-normalised text, so it has LF where the original had CRLF. Should: the backup
@@ -342,7 +336,6 @@ class BackupTests(Base):
         self.assertIn(original, [self.raw(n) for n in self.names()])
 
     @unittest.skipUnless(POSIX and os.geteuid() != 0, "needs a directory its owner cannot write to")
-    @unittest.expectedFailure
     def test_unwritable_directory_is_reported_without_a_traceback(self):
         """DEFECT: crash. Input: a valid settings.json inside a ~/.claude of mode 0555, install, y. Now:
         PermissionError traceback from the backup's os.open, exit 1. Should: an abort line and exit 3 like
@@ -364,7 +357,6 @@ class TerminalTests(Base):
                     self.assertNotIn(TOKEN, proc.stdout + proc.stderr)
                 self.assertEqual(self.data(), doc)  # hidden on screen only, never changed in the file
 
-    @unittest.expectedFailure
     def test_helper_command_containing_quotes_is_redacted_whole(self):
         """DEFECT: leak. Input {"apiKeyHelper": "sh -c \\"echo <token>\\""}, install. Now: the diff's redaction
         stops at the first escaped quote, so the rest of the value, token included, is printed. Should: the
@@ -374,7 +366,6 @@ class TerminalTests(Base):
         proc = self.install("n\n")
         self.assertNotIn(TOKEN, proc.stdout + proc.stderr)
 
-    @unittest.expectedFailure
     def test_api_key_argument_of_an_mcp_server_is_not_printed(self):
         """DEFECT: leak. Input {"mcpServers": {"srv": {"command": "/opt/srv", "args": ["--api-key", "<token>"]}}},
         install. Now: the token is an array element on its own line, three lines above the change, and the diff
@@ -395,7 +386,6 @@ class TerminalTests(Base):
 
 
 class HostileContentTests(Base):
-    @unittest.expectedFailure
     def test_lone_surrogate_escape_does_not_crash_between_backup_and_write(self):
         """DEFECT: crash. Input {"note": "\\ud800"}, install, y. Now: the backup is written, then encoding the
         new text raises UnicodeEncodeError: traceback, exit 1, and a .settings.json.tmp-* file stays in
@@ -405,7 +395,6 @@ class HostileContentTests(Base):
         stray = [n for n in self.names() if n != "settings.json" and n not in self.backups()]
         self.assertEqual((proc.returncode in (0, 3), stray), (True, []), proc.stderr)
 
-    @unittest.expectedFailure
     def test_deeply_nested_json_is_refused_without_a_traceback(self):
         """DEFECT: crash. Input {"deep": [[[ ... ]]]} nested 500,000 levels (1 MB), install. Now: RecursionError
         traceback, exit 1 (scan reports the same shape as CFG-UNPARSEABLE). Should: exit 3 and nothing written,
@@ -415,7 +404,6 @@ class HostileContentTests(Base):
         proc = self.install()
         self.assertIn(proc.returncode, (0, 3), proc.stderr[-600:])
 
-    @unittest.expectedFailure
     def test_number_beyond_float_range_does_not_turn_the_file_into_invalid_json(self):
         """DEFECT: data-loss. Input {"n": 1e400} (valid JSON), install, y. Now: the number is read as infinity
         and written back as the bare word Infinity, which no strict JSON parser accepts, so the whole settings
@@ -473,7 +461,6 @@ class InstalledCommandTests(Base):
         if POSIX and sys.prefix != sys.base_prefix:  # README: the hook keeps working if .venv is deleted
             self.assertFalse(os.path.realpath(python).startswith(os.path.realpath(sys.prefix) + os.sep), python)
 
-    @unittest.expectedFailure
     def test_venv_over_a_base_that_only_has_python_exe_is_not_recorded_from_inside_the_venv(self):
         """DEFECT: lockout (the Windows venv layout, simulated). Input: pyvenv.cfg whose home holds python.exe and
         no pythonX.Y, sys.executable = <venv>/Scripts/python.exe. Now: stable_python() finds no home/pythonX.Y

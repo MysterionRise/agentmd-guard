@@ -345,13 +345,15 @@ def redact(key: str, value) -> str:
     return text
 
 
-def mask(text: str) -> str:
-    """A config finding's reason with secret-looking values replaced and its length bounded."""
-    text, low = text[:MASK_SCAN], text[:MASK_SCAN].lower()
+def mask(text: str, cut: int | None = REASON_MAX) -> str:
+    """A config finding's reason with secret-looking values replaced and its length bounded; cut=None masks a
+    whole line and keeps its length (the diff hook --install prints)."""
+    text = text if cut is None else text[:MASK_SCAN]
+    low = text.lower()
     if any(h in low for h in MASK_HINTS):  # substring tests, not five substitutions, for thousands of plain reasons
         for pattern, repl in MASK_RES:
             text = pattern.sub(repl, text)
-    return text if len(text) <= REASON_MAX else text[:REASON_MAX] + "..."
+    return text if cut is None or len(text) <= cut else text[:cut] + "..."
 
 
 def excerpt(line: str, col: int = 1) -> str:
@@ -1754,7 +1756,10 @@ def run_hook(event: dict) -> int:
 
 def cmd_hook(args) -> int:
     if args.install or args.uninstall:
-        return hook_install(remove=args.uninstall)
+        try:
+            return hook_install(remove=args.uninstall)
+        except RecursionError:  # parsing, comparing or printing a nesting bomb: all of it before any write
+            return _abort("~/.claude/settings.json is nested too deeply to handle")
     try:
         if sys.stdin is not None and sys.stdin.isatty():
             print("agentmd-guard: hook expects a Claude Code event on stdin (or --install / --uninstall)",
@@ -1790,11 +1795,11 @@ def _mentions(entry, needle: str) -> bool:
     return needle in str(entry.get("command", "")) or any(needle in str(a) for a in args)
 
 
-def _write_exclusive(path: str, text: str, mode: int) -> None:
-    # O_BINARY and newline="" stop Windows from writing every "\n" back as "\r\n".
+def _write_exclusive(path: str, data: bytes, mode: int) -> None:
+    # Bytes, and O_BINARY: nothing is re-encoded and Windows writes no "\r\n" of its own.
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
-        fh.write(text)
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(data)
     os.chmod(path, mode)
 
 
@@ -1812,19 +1817,22 @@ def stable_python() -> str:
                     home = value.strip()
     except OSError:
         pass
-    candidate = os.path.join(home, f"python{sys.version_info[0]}.{sys.version_info[1]}") if home else ""
-    return candidate if candidate and os.path.isfile(candidate) else os.path.realpath(sys.executable)
+    for name in (f"python{sys.version_info[0]}.{sys.version_info[1]}", "python.exe", "python3", "python"):
+        if home and os.path.isfile(os.path.join(home, name)):  # python.exe: a Windows base has no pythonX.Y
+            return os.path.join(home, name)
+    return os.path.realpath(sys.executable)
 
 
 def hook_install(remove: bool) -> int:
-    """Merge (or remove) this script's hook entries in ~/.claude/settings.json: backup, diff, confirm."""
+    """Merge (or remove) this script's hook entries in ~/.claude/settings.json: backup, diff, confirm. The
+    backup is the file's bytes; a file that cannot be written back unchanged is refused, never rewritten."""
     python, script = stable_python(), os.path.realpath(__file__)
     for p in (() if remove else (script, python)):
         if in_download_dir(p):  # a lone file in ~/Downloads must not become an every-prompt hook
             return _abort(f"{p} sits in a folder the web can write to (Downloads, Desktop or temp); "
                           "move it, for example to ~/bin, and rerun")
     settings_path = os.path.join(os.path.expanduser("~"), ".claude", "settings.json")
-    old_text = ""
+    old_text, raw = "", b""
     # The one code path that writes outside the repo never writes through a link, file or folder.
     if os.path.islink(settings_path) or os.path.islink(os.path.dirname(settings_path)):
         if not remove:
@@ -1833,45 +1841,61 @@ def hook_install(remove: bool) -> int:
                       + ("remove this script's entries from" if remove else "merge the entries above into")
                       + " that file by hand")
     if os.path.lexists(settings_path):
-        old_text, notes, _ = read_candidate(settings_path)
+        old_text, notes, digest = read_candidate(settings_path)
         if old_text is None or notes:  # never rewrite a file that was not read whole and clean
             return _abort(f"{settings_path}: {notes[0].reason}")
+        with open(settings_path, "rb") as fh:
+            raw = fh.read()  # what the backup holds: CRLF, layout and all
+        if hashlib.sha256(raw).hexdigest() != digest:
+            return _abort(f"{settings_path} changed while it was being read")
     try:
         settings = json.loads(old_text) if old_text.strip() else {}
         before = json.loads(old_text) if old_text.strip() else {}
-    except json.JSONDecodeError as exc:
-        return _abort(f"{settings_path} is not valid JSON (line {exc.lineno} col {exc.colno})")
-    if not isinstance(settings, dict) or not isinstance(settings.get("hooks", {}), dict):
-        return _abort("unexpected settings layout")
+    except ValueError as exc:  # JSONDecodeError, or a number past the interpreter's digit limit
+        where = f" (line {exc.lineno} col {exc.colno})" if isinstance(exc, json.JSONDecodeError) else ""
+        return _abort(f"{settings_path} is not valid JSON{where}")
+    if not isinstance(settings, dict) or not isinstance(settings.get("hooks", {}), dict) \
+            or not all(isinstance(v, list) for v in settings.get("hooks", {}).values()):
+        return _abort("unexpected settings layout")  # an event that is not a list is the user's: not ours to drop
     hooks = settings.setdefault("hooks", {})
+    groups = [m for ms in hooks.values() for m in ms if isinstance(m, dict) and isinstance(m.get("hooks"), list)]
     if remove:
-        others = []
-        for event in list(hooks):
-            matchers = hooks[event] if isinstance(hooks[event], list) else []
-            for m in matchers:
-                if isinstance(m, dict) and isinstance(m.get("hooks"), list):
-                    others += [h for h in m["hooks"] if "agentmd_guard" in json.dumps(h) and not _mentions(h, script)]
-                    m["hooks"] = [h for h in m["hooks"] if not _mentions(h, script)]
-            hooks[event] = [m for m in matchers if not (isinstance(m, dict) and m.get("hooks") == [])]
-            if not hooks[event]:
+        for m in groups:
+            for h in m["hooks"]:
+                if "agentmd_guard" in json.dumps(h) and not _mentions(h, script):
+                    print(f"left in place (mentions agentmd_guard but not this script): {clean(json.dumps(h))}")
+        ours = [m for m in groups if any(_mentions(h, script) for h in m["hooks"])]
+        for m in ours:
+            m["hooks"] = [h for h in m["hooks"] if not _mentions(h, script)]
+        for event in list(hooks):  # drop only the groups and events this removal emptied
+            kept = [m for m in hooks[event] if not any(m is o and not o["hooks"] for o in ours)]
+            if kept or len(kept) == len(hooks[event]):
+                hooks[event] = kept
+            else:
                 del hooks[event]
-        for h in others:
-            print(f"left in place (mentions agentmd_guard but not this script): {clean(json.dumps(h))}")
     else:
         for event, matchers in _own_hooks(python, script)["hooks"].items():
             existing = hooks.setdefault(event, [])
-            if not any(_mentions(h, script) for m in existing if isinstance(m, dict) for h in m.get("hooks", [])):
+            if not any(_mentions(h, script) for m in groups if any(m is e for e in existing) for h in m["hooks"]):
                 existing.extend(matchers)  # append only; never remove or reorder what is there
     if not hooks:
         del settings["hooks"]
     if settings == before:
         print("nothing to change")
         return 0
-    new_text = json.dumps(settings, indent=2, ensure_ascii=False) + "\n"  # keep existing text byte-identical
-    secret = re.compile(r'("[^"]*(?:' + SECRET_KEY_RE.pattern + r')[^"]*"\s*:\s*)"[^"]*"', re.IGNORECASE)
+    try:
+        new_text = json.dumps(settings, indent=2, ensure_ascii=False, allow_nan=False) + "\n"  # existing text stays as it is
+        flat_new, flat_old = new_text.replace("\n", ""), old_text.replace("\n", "")
+        if clean(flat_new) != flat_new and clean(flat_old) == flat_old:
+            # an invisible character the user wrote as an escape would land in the file raw, and block every prompt
+            new_text = json.dumps(settings, indent=2, allow_nan=False) + "\n"
+        new_bytes = new_text.encode("utf-8")
+    except ValueError as exc:  # 1e400 would come back as the bare word Infinity; a lone surrogate cannot be encoded
+        return _abort(f"{settings_path} holds a value that cannot be written back unchanged ({type(exc).__name__})")
+    secret = re.compile(r'("[^"]*(?:' + SECRET_KEY_RE.pattern + r')[^"]*"\s*:\s*)"(?:[^"\\]|\\.)*"', re.IGNORECASE)
     for line in difflib.unified_diff(old_text.splitlines(), new_text.splitlines(),
                                      settings_path, settings_path + " (proposed)", lineterm=""):
-        print(clean(secret.sub(r'\1"<redacted>"', line)))
+        print(clean(mask(secret.sub(r'\1"<redacted>"', line), None)))
     if not remove:  # say it before installing, not at the first refused prompt
         allow = load_allowlist()
         blocked = [r for r in (scan_file(p, allow, follow=True) for p in state_paths(os.getcwd())[0])
@@ -1893,16 +1917,21 @@ def hook_install(remove: bool) -> int:
     exists = os.path.lexists(settings_path)
     mode = stat.S_IMODE(os.lstat(settings_path).st_mode) if exists else 0o600
     backup = ""
-    if exists:
-        stamp, n = time.strftime("%Y%m%d-%H%M%S"), 0
-        backup = f"{settings_path}.bak-{stamp}"
-        while os.path.lexists(backup):  # a second install in the same second must not clobber or crash
-            n += 1
-            backup = f"{settings_path}.bak-{stamp}.{n}"
-        _write_exclusive(backup, old_text, mode)
     tmp = os.path.join(directory, f".settings.json.tmp-{os.getpid()}-{time.time_ns()}")  # unique: no stale-file crash
-    _write_exclusive(tmp, new_text, mode)
-    os.replace(tmp, settings_path)
+    try:
+        if exists:
+            stamp, n = time.strftime("%Y%m%d-%H%M%S"), 0
+            backup = f"{settings_path}.bak-{stamp}"
+            while os.path.lexists(backup):  # a second install in the same second must not clobber or crash
+                n += 1
+                backup = f"{settings_path}.bak-{stamp}.{n}"
+            _write_exclusive(backup, raw, mode)
+        _write_exclusive(tmp, new_bytes, mode)
+        os.replace(tmp, settings_path)
+    except OSError as exc:
+        with contextlib.suppress(OSError):
+            os.remove(tmp)
+        return _abort(f"cannot write in {directory} ({exc.strerror or type(exc).__name__}); your settings are as they were")
     print(f"written {settings_path}" + (f" (backup: {backup})" if exists else ""))
     print(CAVEAT)
     return 0

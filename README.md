@@ -106,8 +106,9 @@ uv run python -I agentmd_guard.py hook --install     # or: python3 -I agentmd_gu
 merges its built-in hook entries (the same content as
 `hooks/claude-settings.hooks.json`) with the absolute interpreter and script paths filled in, prints a unified diff, asks
 `Apply? [y/N]`, and only then writes a backup
-(`settings.json.bak-<timestamp>`) and the new file atomically. It never removes
-or reorders existing entries. `--uninstall` removes only entries that name this
+(`settings.json.bak-<timestamp>`, the original bytes exactly) and the new file atomically. It never removes
+or reorders existing entries, and it refuses, without touching anything, a file it could not
+write back unchanged: not valid JSON, an unexpected layout, a number JSON cannot hold. `--uninstall` removes only entries that name this
 script's exact path and lists any other entry mentioning `agentmd_guard` for
 you to judge. Under uv the recorded interpreter is the real one behind
 `.venv/bin/python`, so the hook keeps working if `.venv` is deleted.

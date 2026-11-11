@@ -102,6 +102,15 @@ Found by the review and red-team round of 2026-11-10 (five testers, one new test
   about it; a quoted preload flag in the Node options variable; hook files in the flat layout.
   No longer blocked: a flag that follows the script (`node server.js -p 3000`) or belongs to a
   subcommand, a base URL in a server's own environment, and Codex's default ChatGPT host (#74).
+- `hook --install` is safer with unusual settings files. The backup is now the original bytes
+  (it was re-encoded text, so CRLF became LF). A file that cannot be written back unchanged is
+  refused instead of rewritten: a number JSON cannot hold came back as a bare word that is not
+  JSON, and an invisible character written as an escape came back raw, which made the freshly
+  installed hook refuse every prompt. An event that is not a list, a null hook list, a nesting
+  bomb, an unwritable folder and a lone surrogate no longer end in a traceback; `--uninstall`
+  with nothing of ours installed changes nothing; the printed diff hides a helper command that
+  contains quotes and masks secret-looking values; a Windows-style venv records the base
+  interpreter (#75).
 
 ## [0.2.1] - 2026-11-04
 
