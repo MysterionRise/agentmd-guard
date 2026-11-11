@@ -91,6 +91,7 @@ Rule ids are named, never their trigger phrases: see `docs/rules.md` for those.
   allowlist of whoever runs it (#55).
 - The `test` workflow ends with one job named `test` that succeeds only when all six matrix
   jobs did: a fixed name for a branch rule to require (#56).
+- `SECURITY.md` names the allowlist's trust model in its in-scope list (#56).
 
 ### Fixed
 

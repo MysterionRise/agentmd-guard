@@ -23,6 +23,14 @@ payloads or working bypasses in public issues.
   file must not be able to time the hook out.
 - The hook failing open: a crash or timeout that lets a BLOCK-level file through on
   `UserPromptSubmit`.
+- An allowlist entry that quiets more than it was written for. The allowlist
+  (`~/.config/agentmd-guard/allow.json`) is trusted only as a regular file you own that nobody
+  else can write, outside every web-writable folder; an entry applies to one config file with
+  exactly the recorded SHA-256, one rule and one line, and only to a warn-level `CFG-*` finding.
+  Anything that makes an entry silence a block-level finding, a different file or changed
+  content, or that gets a file failing those conditions read, is in scope. An earlier agent
+  session writing the allowlist itself is the stated limit of the design, not a bypass: that is
+  why an entry can never silence a block.
 - A secret printed from a config file: a value under a secret-looking key, URL credentials, the
   argument after a secret-looking flag, or a well-known token prefix, in any output including
   the hook's SessionStart line.
