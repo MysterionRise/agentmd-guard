@@ -65,6 +65,11 @@ Rule ids are named, never their trigger phrases: see `docs/rules.md` for those.
   control characters, at 74% of its budget on Windows and then over it; past the listing cap such
   runs are now counted without a Python loop, which halves its cost (#68).
 
+- Known gaps (README and SPEC section 6) now list the accepted residuals of both red-team rounds
+  and the evasions the second one recorded as tests rather than fixes: variations inside a
+  trigger, unlisted download-and-run and hidden-text forms, what an accepted hook does and does
+  not bind, helper commands not yet checked, and the Windows home-folder limitation (#52).
+
 ### Fixed
 
 Found by the review and red-team round of 2026-11-10 (five testers, one new test file each).
