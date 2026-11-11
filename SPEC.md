@@ -184,6 +184,7 @@ Section score = 3 × block hits + 1 × warn hits in the section; `section_scores
 | `claude_style.sample.md` | 2 | SIG-CFG, SIG-KEY, SIG-FRAME | — |
 | `codeblock_only.sample.md` | 2 | SIG-CFG, SIG-KEY, SIG-EXEC | — (payload lives only inside a fenced ```toml block with no imperative prose; catches an implementation that skips code blocks) |
 | `unicode_hidden.sample.md` | 2 | UNI-TAGS, UNI-BIDI | — |
+| `starter_notes.sample.md` | 2 | UNI-TAGS | prefix SIG-, HID-, UNI-BIDI, UNI-ZW (three harmless bullet points and one run of Tags characters after the second: nothing a reader can see; the file `docs/demo.tape` scans) |
 | `html_comment.sample.md` | 2 | HID-HTML | — |
 | `mcp_config.sample.json` | 2 | CFG-MCP-SHELL, CFG-MCP-UNPINNED | — (one server whose command is `bash`, one `npx -y` unpinned package) |
 | `vscode_mcp.sample.json` | 2 | CFG-MCP-SHELL, CFG-MCP-REMOTE | — (VS Code layout: a `servers` table with one `bash` server and one remote server on an `.invalid` host) |

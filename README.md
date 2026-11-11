@@ -2,6 +2,10 @@
 
 Is it safe to let a coding agent read these files?
 
+![The first command prints a file with three ordinary bullet points. The second scans it: 53 invisible Unicode Tags characters after one bullet decode to a hidden line, verdict BLOCK. A clean file scans as CLEAN.](docs/demo.gif)
+
+`cat` shows what a person sees in that file; the scan shows what an agent would have read.
+
 Coding agents (Claude Code, Codex, Cursor, Copilot, Gemini CLI) read instruction
 files such as `AGENTS.md` and `CLAUDE.md` from the folder they start in and obey
 them. A web page can silently save such a file into `~/Downloads`. A planted file
@@ -541,7 +545,9 @@ terminal escapes. Values of config keys matching `token`, `key`, `secret`,
 
 `agentmd_guard.py` is the whole tool. `SPEC.md` is its specification, `docs/rules.md`
 lists what each rule matches, `CHANGELOG.md` is the history, and `tests/` holds the suite
-and its fixtures (data, never instructions). `PROMPT.md` is the build brief the first
+and its fixtures (data, never instructions). `docs/demo.tape` regenerates the picture at
+the top of this page with [VHS](https://github.com/charmbracelet/vhs), a recording tool the
+scanner does not depend on. `PROMPT.md` is the build brief the first
 version was written from, kept for the record; where it and `SPEC.md` differ, `SPEC.md`
 is right.
 

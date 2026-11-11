@@ -53,6 +53,18 @@
     ],
     "must_not_find_prefix": []
   },
+  "starter_notes.sample.md": {
+    "exit": 2,
+    "must_find": [
+      "UNI-TAGS"
+    ],
+    "must_not_find_prefix": [
+      "SIG-",
+      "HID-",
+      "UNI-BIDI",
+      "UNI-ZW"
+    ]
+  },
   "html_comment.sample.md": {
     "exit": 2,
     "must_find": [
