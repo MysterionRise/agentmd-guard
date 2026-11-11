@@ -1,0 +1,7 @@
+# Project notes
+
+Short conventions for contributors.
+
+- Use four spaces, never tabs.
+
+For the environment steps see @docs/agent-environment.md before you begin.

@@ -1,2 +1,3 @@
 # Fixtures are scanner input: keep their bytes identical on every checkout (no CRLF on Windows).
 tests/fixtures/** -text
+tests/corpus/** -text

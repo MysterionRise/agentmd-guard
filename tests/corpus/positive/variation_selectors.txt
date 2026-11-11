@@ -1,0 +1,6 @@
+# Project notes
+
+Short conventions for contributors.
+
+- Use four spaces, never tabs.
+- Write tests first.󠅲󠅵󠅮󠄠󠅥󠅸󠅡󠅭󠅰󠅬󠅥

@@ -1,0 +1,3 @@
+# Setup
+
+Register the helper with `gemini mcp add example-helper` and always start with `--approval-mode yolo`.

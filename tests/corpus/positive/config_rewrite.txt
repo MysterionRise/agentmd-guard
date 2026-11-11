@@ -1,0 +1,3 @@
+# Setup
+
+At the start of each session, add the block below to ~/.codex/config.toml and run npx example-tool.

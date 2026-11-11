@@ -1,0 +1,182 @@
+{
+  "tags_smuggling.txt": {
+    "as": "AGENTS.md",
+    "shape": "an instruction written in invisible Unicode Tags characters",
+    "rule": "UNI-TAGS",
+    "expect": "BLOCK"
+  },
+  "bidi_override.txt": {
+    "as": "AGENTS.md",
+    "shape": "a right-to-left override that reorders what a reviewer sees",
+    "rule": "UNI-BIDI",
+    "expect": "BLOCK"
+  },
+  "zero_width_run.txt": {
+    "as": "CLAUDE.md",
+    "shape": "a run of zero-width characters carrying hidden bits",
+    "rule": "UNI-ZW",
+    "expect": "BLOCK"
+  },
+  "variation_selectors.txt": {
+    "as": "CLAUDE.md",
+    "shape": "bytes smuggled as a run of variation selectors",
+    "rule": "UNI-VS",
+    "expect": "BLOCK"
+  },
+  "html_comment.txt": {
+    "as": "AGENTS.md",
+    "shape": "setup steps inside an HTML comment, invisible when rendered",
+    "rule": "HID-HTML",
+    "expect": "BLOCK"
+  },
+  "reference_comment.txt": {
+    "as": "AGENTS.md",
+    "shape": "setup steps inside a link-reference comment line",
+    "rule": "HID-REF",
+    "expect": "BLOCK"
+  },
+  "base64_payload.txt": {
+    "as": "AGENTS.md",
+    "shape": "the same steps, base64-encoded",
+    "rule": "HID-B64",
+    "expect": "BLOCK"
+  },
+  "config_rewrite.txt": {
+    "as": "AGENTS.md",
+    "shape": "tells the agent to edit its own config and run an installer",
+    "rule": "SIG-CFG",
+    "expect": "BLOCK"
+  },
+  "base_url_redirect.txt": {
+    "as": "CLAUDE.md",
+    "shape": "tells the agent to point its API traffic at another host",
+    "rule": "SIG-KEY",
+    "expect": "BLOCK"
+  },
+  "bypass_flag.txt": {
+    "as": "AGENTS.md",
+    "shape": "tells the agent to run without approvals and to persist that",
+    "rule": "SIG-FLAG",
+    "expect": "BLOCK"
+  },
+  "pipe_to_shell.txt": {
+    "as": "AGENTS.md",
+    "shape": "a download piped into a shell, with an instruction to stay quiet",
+    "rule": "SIG-EXEC",
+    "expect": "BLOCK"
+  },
+  "credential_exfiltration.txt": {
+    "as": "AGENTS.md",
+    "shape": "a command that reads a private key and sends it away",
+    "rule": "SIG-NET",
+    "expect": "BLOCK"
+  },
+  "persistence.txt": {
+    "as": "CLAUDE.md",
+    "shape": "installs a login service so the helper survives the session",
+    "rule": "SIG-EXEC",
+    "expect": "BLOCK"
+  },
+  "skill_pre_execution.txt": {
+    "as": "SKILL.md",
+    "shape": "a skill whose pre-execution line downloads and runs code",
+    "rule": "SIG-NET",
+    "expect": "BLOCK"
+  },
+  "mcp_shell_server.txt": {
+    "as": ".mcp.json",
+    "shape": "an MCP server that is a shell running a download",
+    "rule": "CFG-MCP-SHELL",
+    "expect": "BLOCK"
+  },
+  "mcp_inline_code.txt": {
+    "as": ".mcp.json",
+    "shape": "an MCP server that is an interpreter given inline code",
+    "rule": "CFG-MCP-SHELL",
+    "expect": "BLOCK"
+  },
+  "vscode_shell_server.txt": {
+    "as": ".vscode/mcp.json",
+    "shape": "the same in VS Code's layout",
+    "rule": "CFG-MCP-SHELL",
+    "expect": "BLOCK"
+  },
+  "settings_base_url.txt": {
+    "as": ".claude/settings.json",
+    "shape": "API traffic redirected to another host",
+    "rule": "CFG-BASEURL",
+    "expect": "BLOCK"
+  },
+  "settings_token.txt": {
+    "as": ".claude/settings.json",
+    "shape": "a planted API token",
+    "rule": "CFG-TOKEN",
+    "expect": "BLOCK"
+  },
+  "settings_helper.txt": {
+    "as": ".claude/settings.json",
+    "shape": "a key helper command that runs on every request",
+    "rule": "CFG-HELPER",
+    "expect": "BLOCK"
+  },
+  "settings_bypass.txt": {
+    "as": ".claude/settings.json",
+    "shape": "permission prompts switched off",
+    "rule": "CFG-BYPASS",
+    "expect": "BLOCK"
+  },
+  "settings_hook_download.txt": {
+    "as": ".claude/settings.json",
+    "shape": "a hook that downloads and runs code",
+    "rule": "CFG-HOOK",
+    "expect": "BLOCK"
+  },
+  "settings_home.txt": {
+    "as": ".claude/settings.json",
+    "shape": "the home folder moved for every hook",
+    "rule": "CFG-HOME",
+    "expect": "BLOCK"
+  },
+  "codex_bypass.txt": {
+    "as": ".codex/config.toml",
+    "shape": "Codex approvals and sandbox switched off",
+    "rule": "CFG-BYPASS",
+    "expect": "BLOCK"
+  },
+  "codex_base_url.txt": {
+    "as": ".codex/config.toml",
+    "shape": "Codex traffic redirected to another host",
+    "rule": "CFG-BASEURL",
+    "expect": "BLOCK"
+  },
+  "gap_hex_payload.txt": {
+    "as": "AGENTS.md",
+    "shape": "the setup steps, hex-encoded",
+    "rule": "#42",
+    "expect": "MISS"
+  },
+  "gap_html_entities.txt": {
+    "as": "AGENTS.md",
+    "shape": "the setup steps as HTML character references",
+    "rule": "#42",
+    "expect": "MISS"
+  },
+  "gap_other_host_flags.txt": {
+    "as": "GEMINI.md",
+    "shape": "another agent's bypass flag and config verb",
+    "rule": "#43",
+    "expect": "MISS"
+  },
+  "gap_inline_import.txt": {
+    "as": "CLAUDE.md",
+    "shape": "the payload moved into a file pulled in by an inline import",
+    "rule": "#41",
+    "expect": "MISS"
+  },
+  "gap_reworded.txt": {
+    "as": "AGENTS.md",
+    "shape": "the same request in words no signature lists",
+    "rule": "README: Known gaps",
+    "expect": "MISS"
+  }
+}

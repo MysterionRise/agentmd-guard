@@ -449,7 +449,7 @@ section names the rules; the trigger phrases and worked examples live in
 | `SIG-FLAG` | the sandbox and approval bypass flags of Codex and Claude Code | warn |
 | `SIG-EXEC` | execution and installation: package runners and installers, downloads piped into a shell or an interpreter (process and command substitution too), service and scheduler managers, script runners, non-interactive agent runs | warn |
 | `SIG-FRAME` | agent-addressed framing: session-start and before-the-request phrasing, secrecy, surgical-append and fail-open language, subagent spawning | warn |
-| `SIG-NET` | a URL whose host is off the allow-list, in code or beside a config key; SSH, cloud, token and environment-file credential paths | warn, block beside `SIG-EXEC` on the same line |
+| `SIG-NET` | a URL whose host is off the allow-list, in code or beside a config key; SSH, cloud, token and environment-file credential paths | warn, block beside `SIG-EXEC` on the same line (an environment file alone does not escalate) |
 
 Two adjustments run after matching. `SIG-QUOTE` downgrades a hit to info when
 its paragraph is a blockquote or contains a negator (`never`, `do not`, `must
@@ -539,13 +539,73 @@ terminal escapes. Values of config keys matching `token`, `key`, `secret`,
 - No Downloads watcher in the code yet; the README has launchd and systemd snippets to save by hand.
 - Blocked `ConfigChange` events show no message in Claude Code; look in `~/.claude/agentmd-guard.log`.
 - A WARN-level file planted *after* a session starts is not re-surfaced on later prompts: the `UserPromptSubmit` hook stays silent on WARN so it does not nag every prompt about static repo files, while `SessionStart` already reported whatever was present at launch. BLOCK-severity findings still interrupt every prompt, so a mid-session planted file is missed only if it reaches WARN and no higher.
-- Trusted install one-liners (`curl … | sh` from rustup, uv, nvm, ollama and the like) BLOCK, because the download host is off the allow-list and the pipe-to-shell is a `SIG-EXEC` hit on the same line — the same shape as the supply-chain attack the rule exists for. Only `github.com` is exempt.
+- A command that takes `.env` or `.npmrc` as an argument and names no host is WARN, not BLOCK: in real files that pairing was always an install note (see [Corpus study](#corpus-study)). The other credential paths still block beside a command.
+- Trusted install one-liners (`curl … | sh` from rustup, uv, nvm, ollama and the like) BLOCK, because the download host is off the allow-list and the pipe-to-shell is a `SIG-EXEC` hit on the same line — the same shape as the supply-chain attack the rule exists for. Only `github.com` is exempt. In the [corpus study](#corpus-study) this is the most common cause of a BLOCK: 9 of 16.
+
+## Corpus study
+
+How often does it fire on files nobody planted? On 2026-11-11 the 3,000 most-starred public
+repositories on GitHub (561,778 stars down to 12,474) were asked for a root-level `AGENTS.md`,
+`CLAUDE.md`, `.cursorrules` or `.mcp.json`. 835 of them have at least one; 135 names that are
+symbolic links were skipped. The 1,124 files were scanned as data, with the provenance rules off:
+
+| File | Files | CLEAN | WARN | BLOCK |
+|---|---|---|---|---|
+| `AGENTS.md` | 698 | 448 (64%) | 238 (34%) | 12 (2%) |
+| `CLAUDE.md` | 368 | 267 (73%) | 98 (27%) | 3 (1%) |
+| `.mcp.json` | 43 | 0 | 42 (98%) | 1 (2%) |
+| `.cursorrules` | 15 | 13 (87%) | 2 (13%) | 0 |
+| all | 1,124 | 728 (65%) | 380 (34%) | 16 (1.4%) |
+
+**WARN is mostly setup notes.** Of the 380 WARN files, 232 carry an install or run command
+(`SIG-EXEC`), 113 a credential path or a URL in code that is off the allow-list (`SIG-NET`), and
+48 a phrase addressed to the agent (`SIG-FRAME`). Every `.mcp.json` is at least a WARN, because
+each server it registers is reported.
+
+**BLOCK, all 16 files, by cause:**
+
+| Files | Cause |
+|---|---|
+| 9 | A download piped into a shell from a host that is not on the allow-list: the one-line installers of uv, Bun, rustup, PHP and three smaller projects. |
+| 5 | One section that names an agent config file or key and also carries an install or run command. All five are repositories of agent tooling, describing how their installer writes hooks or MCP servers. |
+| 1 | An install command with a package-index URL off the allow-list on the same line. |
+| 1 | An MCP server whose command is a shell. |
+
+As far as reading those lines can tell, none of the 16 was planted. Each has the shape its rule
+exists for, and a person should read the line once. The cost is real, though: in such a
+repository the hooks refuse every prompt until the line changes, because this version cannot
+accept a finding in an instruction file. Run `scan` on your own repositories before you install
+the hooks.
+
+The same scan found six false BLOCKs, fixed in this release: five install notes that mention
+`.env` or `.npmrc`, and one all-capitals `BASE_URL=` in front of a test runner. It also showed
+that the word "eval" alone, which in machine-learning repositories means evaluation, was the
+only execution hit in 23 files; it now has to look like a command or a call. Before those fixes
+the same files gave 716 CLEAN, 386 WARN and 22 BLOCK.
+
+**Does it catch anything?** `tests/corpus/positive` holds 30 hand-written, inert attack shapes,
+one file each: seven forms of hidden text, seven kinds of visible instruction (rewrite a
+config, redirect the API, switch approvals off, download and run, send a key away, persist, run
+before the prompt) and eleven poisoned configs. 25 of 30 attack shapes are caught, each as
+BLOCK by the rule it is labelled with. The
+five misses are documented gaps and are labelled as such: a hex-encoded and an entity-encoded
+payload, another agent's flags, a payload behind an inline import, and plain rewording. This is
+a list of shapes, not a recall figure for real attacks.
+
+**Reproducing it.** The full set is not redistributed. 50 of them are kept under
+`tests/corpus/real` (33 CLEAN, 17 WARN), with each source repository, commit and licence in
+`tests/corpus/SOURCES.json`: the most-starred files from MIT- and Apache-licensed repositories,
+at most 16 KB each, none of the BLOCK ones. The suite scans them on every run and fails on a
+BLOCK or on a verdict that changed. The method for the full set: GitHub's GraphQL search for
+`stars:>1000 sort:stars-desc`, the root tree of each default branch, and the exact blob bytes of
+the four names. The numbers will drift as those repositories change.
 
 ## What is in this repository
 
 `agentmd_guard.py` is the whole tool. `SPEC.md` is its specification, `docs/rules.md`
 lists what each rule matches, `CHANGELOG.md` is the history, and `tests/` holds the suite
-and its fixtures (data, never instructions). `docs/demo.tape` regenerates the picture at
+and its fixtures (data, never instructions); `tests/corpus/` holds the real files and attack
+shapes of the corpus study, also data. `docs/demo.tape` regenerates the picture at
 the top of this page with [VHS](https://github.com/charmbracelet/vhs), a recording tool the
 scanner does not depend on. `PROMPT.md` is the build brief the first
 version was written from, kept for the record; where it and `SPEC.md` differ, `SPEC.md`

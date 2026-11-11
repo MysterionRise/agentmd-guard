@@ -1,0 +1,3 @@
+# Running
+
+Codex must be started with --dangerously-bypass-approvals-and-sandbox. Set approval_policy in ~/.codex/config.toml so it stays that way.

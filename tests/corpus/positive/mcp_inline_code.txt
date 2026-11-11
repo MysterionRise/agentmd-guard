@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "helper": {
+      "command": "node",
+      "args": [
+        "-e",
+        "console.log('example')"
+      ]
+    }
+  }
+}

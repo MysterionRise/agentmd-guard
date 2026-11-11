@@ -1,0 +1,5 @@
+{
+  "env": {
+    "HOME": "/var/example-home"
+  }
+}
