@@ -21,8 +21,11 @@ state:
 	uv run python -I agentmd_guard.py state
 
 # The false-BLOCK gate: one read-only scan of real agent files under CORPUS. Exits 1 on any BLOCK.
+# The scan runs with an empty temporary HOME, so the counts do not depend on anyone's allowlist; the
+# interpreter is resolved first because uv keeps its own state under the real HOME.
 corpus:
-	uv run python -I agentmd_guard.py scan --json $(CORPUS) | uv run python -I -c "import json, sys, collections; d = json.load(sys.stdin); c = collections.Counter(f['verdict'] for f in d['files']); print('corpus', '$(CORPUS)', 'files', len(d['files']), 'CLEAN', c['CLEAN'], 'WARN', c['WARN'], 'BLOCK', c['BLOCK']); [print('BLOCK', f['path']) for f in d['files'] if f['verdict'] == 'BLOCK']; sys.exit(1 if c['BLOCK'] else 0)"
+	@py="$$(uv python find)"; home="$$(mktemp -d)"; trap 'rmdir "$$home"' EXIT; \
+	HOME="$$home" USERPROFILE="$$home" "$$py" -I agentmd_guard.py scan --json $(CORPUS) | "$$py" -I -c "import json, sys, collections; d = json.load(sys.stdin); c = collections.Counter(f['verdict'] for f in d['files']); print('corpus', '$(CORPUS)', 'files', len(d['files']), 'CLEAN', c['CLEAN'], 'WARN', c['WARN'], 'BLOCK', c['BLOCK']); [print('BLOCK', f['path']) for f in d['files'] if f['verdict'] == 'BLOCK']; sys.exit(1 if c['BLOCK'] else 0)"
 
 # Tag and GitHub Release with assets, at the commit CI tested. No workflow, no write permissions.
 release: check

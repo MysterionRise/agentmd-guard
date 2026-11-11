@@ -79,6 +79,8 @@ Rule ids are named, never their trigger phrases: see `docs/rules.md` for those.
   this is a 0.x release; a "Without Claude Code" section has a shell function and a pre-commit
   entry for other agents; the scanner file carries an SPDX line and the copyright notice, since a
   single downloaded file does not bring LICENSE with it (#53).
+- `make corpus` scans with an empty temporary HOME, so its counts no longer depend on the
+  allowlist of whoever runs it (#55).
 
 ### Fixed
 
