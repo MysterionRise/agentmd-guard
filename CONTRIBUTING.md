@@ -11,3 +11,5 @@
 - Documentation names rule ids, not trigger phrases; `docs/rules.md` is the one place for those,
   one rule family per heading, and the self-scan test keeps the repo's own docs below BLOCK.
 - One file; regex tables stay at the top, in one place. The hygiene test trips at 2,200 lines.
+- Issue numbers start at #18: the repository slot was reused, and the earlier numbers belong to
+  a different project.

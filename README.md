@@ -509,7 +509,10 @@ terminal escapes. Values of config keys matching `token`, `key`, `secret`,
   a Windows fixture and a Task Scheduler watcher snippet: issue #18. The file
   runs on Windows (no POSIX-only flags, UTF-8 output, `%TEMP%` counted as a
   web-writable folder) but its signature layer is POSIX-shaped.
-- The post-MVP expansions from the known gaps below: issue #20.
+- Prevention rather than detection: a guard that asks before the agent writes an agent config
+  (issue #44) and a check that the installed hook entry still resolves (issue #38).
+- Wider detection, each with its own issue: more hidden-payload forms (#42), other hosts' bypass
+  flags (#43), following imports (#41), global instruction files (#34), helper commands (#70).
 
 ## Known gaps
 

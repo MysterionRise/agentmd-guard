@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a vulnerability
+    url: https://github.com/MysterionRise/agentmd-guard/security/advisories/new
+    about: The scanner executing or fetching something, writing where it should not, or printing a secret. Not for rewording that gets past a signature, which is a known gap.
