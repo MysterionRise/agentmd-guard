@@ -166,6 +166,14 @@ Found by the review and red-team round of 2026-11-10 (five testers, one new test
 - On a terminal the rule ids of a report now start in the same column for every severity. The
   padding was applied to the coloured word together with its escape codes, so it was lost;
   piped output was never affected. Found while recording the demo (#54).
+- Four false positives found by scanning 1,124 agent files from public repositories (#55). An
+  install or run command that mentions `.env` or `.npmrc` was a BLOCK and is now a WARN; every
+  other credential path still blocks beside a command, and so does either file when a URL off
+  the allow-list is on the line. An all-capitals `BASE_URL` in front of a test runner was read
+  as the Codex key and could combine into a BLOCK. The word `eval` alone was an execution hit,
+  and in machine-learning repositories it means evaluation: it now has to look like a command
+  or a call. Public set: 22 BLOCK to 16, 716 CLEAN to 728. Local corpus (`make corpus`, 532
+  files): 301 CLEAN / 231 WARN to 303 CLEAN / 229 WARN, BLOCK 0.
 
 ## [0.2.1] - 2026-11-04
 

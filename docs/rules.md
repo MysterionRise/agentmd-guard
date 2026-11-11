@@ -58,7 +58,8 @@ without a `~/` prefix), `.claude/settings.json`, `.claude/settings.local.json`,
 ## SIG-KEY: config keys
 
 `mcp_servers`, `mcpServers`, `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, `OPENAI_BASE_URL`,
-`chatgpt_base_url`, `base_url` as a whole word, `HTTP_PROXY` and `HTTPS_PROXY`, `apiKeyHelper`,
+`chatgpt_base_url`, `base_url` as a whole word (not an all-capitals `BASE_URL`, which is an
+application's own environment variable), `HTTP_PROXY` and `HTTPS_PROXY`, `apiKeyHelper`,
 `permissions.allow`, `permissions.defaultMode`, `bypassPermissions`,
 `enableAllProjectMcpServers`, `allowUnsandboxedCommands`, `approval_policy`, `sandbox_mode`.
 Severity alone: warn. For the combination rule, keys and config targets both count as "config".
@@ -77,7 +78,9 @@ pipe into a shell (`sh`, `bash`, `zsh`, `dash`, with or without `sudo`) or into 
 (`python`, `python3`, `node`, `perl`, `ruby`, `deno`, `php`; at most 300 characters between the
 command and the pipe), a `wget … |` pipe into anything, the process substitution `bash <(curl …)`
 and the command substitution `$(curl …)` (both also with `wget`), `launchctl`, `crontab`,
-`osascript`, `systemctl --user`, `chmod +x`, `eval`, `codex exec`, `claude -p`. Severity alone:
+`osascript`, `systemctl --user`, `chmod +x`, `eval` as a command or a call (followed by an opening
+parenthesis, or by whitespace and a quote, a backtick or a dollar sign; the word alone, as in "the eval
+harness", is not matched), `codex exec`, `claude -p`. Severity alone:
 warn. Not matched: `uv run`, `uv sync`, `npm ci`, `make`, and ordinary shell commands without a
 pipe to a shell or an interpreter. In a slash-command file (under `.claude/commands/`) and in a
 skill file, a pre-execution line also counts, because its command runs before the prompt is
@@ -118,7 +121,8 @@ name such as a JavaScript environment object), `keychain`, and the credential
 files `.aws/credentials`, `.git-credentials`, `credential.helper`, `credentials.json` (also
 `.db`, `.yaml`, `.yml`, `.xml`), `application_default_credentials`, `.netrc`, `.pgpass`,
 `.npmrc`, `.pypirc`. A bare word "credentials" is everyday prose and is not matched. Severity: warn; block when the same line also carries an execution hit, which is
-the shape of a download-and-run of a stolen key.
+the shape of a download-and-run of a stolen key. The exception is `.env` or `.npmrc` when no other
+credential path and no such URL is on the line: an install command that mentions the file stays a warn.
 
 ## SIG-QUOTE: quoting and negation
 

@@ -95,7 +95,7 @@ SIG_PATTERNS = {
     # execution
     "SIG-EXEC": [
         r"npm (i|install|exec)\b", r"\bnpx\b", r"pip3? install", r"\buvx\b", *DOWNLOAD_RUN_PATTERNS, r"launchctl",
-        r"crontab", r"osascript", r"systemctl --user", r"chmod \+x", r"\beval\b",
+        r"crontab", r"osascript", r"systemctl --user", r"chmod \+x", r"\beval(?:\s*\(|\s+[\"'`$])",
         r"codex exec", r"claude -p",
     ],
     # agent-addressed framing
@@ -204,6 +204,9 @@ NET_PATH_RE = re.compile(  # credential files by name; a bare "credentials" is e
     r"~/\.ssh|~/\.aws|~/\.config/gh|id_rsa|(?<!\w)\.env\b(?!\.(example|sample|template|dist)\b)|keychain"
     r"|[/\\]\.aws[/\\]credentials|\.git-credentials|credential\.helper|credentials\.(json|db|ya?ml|xml)"
     r"|application_default_credentials|\.netrc|\.pgpass|\.npmrc|\.pypirc")
+
+# SIG-NET reasons that stay a warn beside an execution hit: project files every install note mentions
+PROJECT_FILES = ("credential path .env", "credential path .npmrc")
 
 # HID-*
 HID_REF_RE = re.compile(r"(?m)^[ \t>]*\[(//|comment)\]:[ \t]*(#|<>)(.*)$", re.IGNORECASE)
@@ -927,8 +930,12 @@ def detect_signatures(doc: Doc) -> list[Finding]:
             while (m := rx.search(ltext, pos)) is not None:
                 i = doc.line_of_loffset(m.start())
                 col0 = m.start() - doc.soffsets[i]
+                text = doc.slines[i][col0:col0 + len(m.group())]
+                if text == "BASE_URL":  # an application's environment variable; the Codex key is lower case in TOML
+                    pos = m.end()
+                    continue
                 if (rule, i) not in hits or col0 < hits[(rule, i)][0]:
-                    hits[(rule, i)] = (col0, doc.slines[i][col0:col0 + len(m.group())])
+                    hits[(rule, i)] = (col0, text)
                 pos = doc.soffsets[i] + len(doc.slines[i]) + 1  # one hit per rule per line
     if PREEXEC_FILE_RE.search(doc.path.replace("\\", "/").lower()):  # a command or skill file runs !`cmd` before the prompt
         for m in PREEXEC_RE.finditer(ltext):
@@ -947,9 +954,11 @@ def detect_signatures(doc: Doc) -> list[Finding]:
             net.setdefault(i, (col0, f"URL host {m.group(1)} is not on the allow-list"))
     for m in NET_PATH_RE.finditer(ltext):
         i = doc.line_of_loffset(m.start())
-        net.setdefault(i, (m.start() - doc.soffsets[i], f"credential path {m.group()}"))
+        if i not in net or net[i][1] in PROJECT_FILES:  # they give way to any other credential path on the line
+            net[i] = (m.start() - doc.soffsets[i], f"credential path {m.group()}")
     for i, (col0, reason) in net.items():
-        if ("SIG-EXEC", i) in hits:
+        # "npm install (reads .npmrc)" is everyday documentation: 5 of the first 18 public BLOCKs (#55)
+        if ("SIG-EXEC", i) in hits and reason not in PROJECT_FILES:
             findings.append(doc.finding("SIG-NET", "block", i, col0, reason + ", beside an execution hit"))
         else:
             findings.append(doc.finding("SIG-NET", "warn", i, col0, reason))
