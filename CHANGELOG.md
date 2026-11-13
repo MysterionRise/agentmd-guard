@@ -6,6 +6,17 @@ Rule ids are named, never their trigger phrases: see `docs/rules.md` for those.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-13
+
+The "ready to be read by strangers" milestone: the defects of the review and red-team round of
+2026-11-10 are fixed, every registered hook is reported, a config finding that is yours can be
+accepted, and the claims are measured on files the author did not write. No new rule families:
+the detection issues that could not be measured yet moved to 0.4.0. The false-BLOCK gate
+(`make corpus`, 505 real agent files on the day of release; the folder changes between entries
+below) reads 303 CLEAN / 202 WARN / 0 BLOCK. On the public set of 1,124 files the scanner
+blocks 16 (1.4%), each listed by cause in the README, and this version cannot accept a finding
+in an instruction file: that is 0.4.0 work (#60).
+
 ### Added
 
 - A public corpus and a labelled set of attack shapes (#55). `tests/corpus/real` holds 50 agent

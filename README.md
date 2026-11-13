@@ -39,8 +39,8 @@ One file, standard library only, nothing to install. Python 3.11 or newer: on 3.
 3.10 the script says so on one line and exits 3.
 
 ```sh
-curl -fsSLO https://github.com/MysterionRise/agentmd-guard/releases/download/v0.2.1/agentmd_guard.py
-curl -fsSLO https://github.com/MysterionRise/agentmd-guard/releases/download/v0.2.1/SHA256SUMS
+curl -fsSLO https://github.com/MysterionRise/agentmd-guard/releases/download/v0.3.0/agentmd_guard.py
+curl -fsSLO https://github.com/MysterionRise/agentmd-guard/releases/download/v0.3.0/SHA256SUMS
 grep agentmd_guard.py SHA256SUMS | shasum -a 256 -c     # Linux (coreutils): sha256sum -c; Windows: certutil -hashfile agentmd_guard.py SHA256
 python3 -I agentmd_guard.py scan .
 ```
@@ -145,7 +145,7 @@ jobs:
           persist-credentials: false
       - name: Fetch the scanner at a pinned release and verify it
         run: |
-          base=https://github.com/MysterionRise/agentmd-guard/releases/download/v0.2.1
+          base=https://github.com/MysterionRise/agentmd-guard/releases/download/v0.3.0
           curl -fsSLO "$base/agentmd_guard.py"
           curl -fsSLO "$base/SHA256SUMS"
           grep ' agentmd_guard.py$' SHA256SUMS | sha256sum -c -
