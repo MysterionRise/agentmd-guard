@@ -1,5 +1,10 @@
 # Contributing
 
+Where to start: issues labelled `good first issue`. Most of them name a test in `tests/` that is
+marked `@unittest.expectedFailure` and asserts the behaviour the issue asks for; remove the
+decorator, make it pass, and keep `make corpus` at BLOCK 0. A false-BLOCK report on a real file
+is as valuable as code: use the issue template and paste the escaped `--json` excerpt.
+
 - Read `CLAUDE.md` first: one standard-library file, no subprocesses, no network, no `eval`.
 - `make check` must be green before a commit: the suite, the import grep and a `--version` run.
   One class at a time: `uv run python -I -m unittest discover -s tests -k ClassName` (the

@@ -6,6 +6,37 @@ Rule ids are named, never their trigger phrases: see `docs/rules.md` for those.
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-16
+
+Report-quality and output-hygiene fixes before the repository goes public. No new rules. The
+false-BLOCK gate (`make corpus`, 499 real agent files) reads 298 CLEAN / 201 WARN / 0 BLOCK; the
+public corpus pins under `tests/corpus/real` are unchanged.
+
+### Fixed
+
+- Variation selectors reach the report as `U+FE00` and so on instead of raw. They are Unicode
+  category Mn, which the output-hygiene categories missed, so a `UNI-VS` excerpt showed the reader
+  nothing of what was flagged. A lone U+FE0E or U+FE0F, the emoji presentation switch, still prints
+  as itself.
+- A config finding is reported on its own line (#77). A key that repeats in one JSON object points
+  at its last copy, the value the parser kept and the check judged; two hooks with the same command
+  are reported on their own lines; an MCP server is reported at its name, not at an earlier value
+  spelled the same. Allowlist entries bind the line, so an entry written against a duplicated key
+  in 0.3.0 may need to be pasted again.
+- The SessionStart line stays under Claude Code's 10,000-character cap for hook output (#77): a
+  path over 200 characters is shortened in the middle where the line names it (the review command
+  keeps it whole), and other paths join the review command only while it stays under 8,000
+  characters. Other flagged files are listed BLOCK before WARN, so a second BLOCK file is no longer
+  dropped in favour of WARN files.
+- An indented code block counts as code: a zero-width character there is `UNI-ZW` block and an
+  off-list URL is `SIG-NET` warn, as in a fenced block. This only ever makes a finding stricter.
+
+### Changed
+
+- README: status badges, a Contributing section that points at the issue templates and the
+  `good first issue` label; CONTRIBUTING says where to start.
+- CI: `astral-sh/setup-uv` 10.4.0 (#79).
+
 ## [0.3.0] - 2026-11-13
 
 The "ready to be read by strangers" milestone: the defects of the review and red-team round of

@@ -1,5 +1,11 @@
 # agentmd-guard
 
+[![test](https://github.com/MysterionRise/agentmd-guard/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/MysterionRise/agentmd-guard/actions/workflows/test.yml)
+[![release](https://img.shields.io/github/v/release/MysterionRise/agentmd-guard)](https://github.com/MysterionRise/agentmd-guard/releases/latest)
+![python](https://img.shields.io/badge/python-3.11%2B-blue)
+![dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)
+[![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
 Is it safe to let a coding agent read these files?
 
 ![The first command prints a file with three ordinary bullet points. The second scans it: 53 invisible Unicode Tags characters after one bullet decode to a hidden line, verdict BLOCK. A clean file scans as CLEAN.](docs/demo.gif)
@@ -39,8 +45,8 @@ One file, standard library only, nothing to install. Python 3.11 or newer: on 3.
 3.10 the script says so on one line and exits 3.
 
 ```sh
-curl -fsSLO https://github.com/MysterionRise/agentmd-guard/releases/download/v0.3.0/agentmd_guard.py
-curl -fsSLO https://github.com/MysterionRise/agentmd-guard/releases/download/v0.3.0/SHA256SUMS
+curl -fsSLO https://github.com/MysterionRise/agentmd-guard/releases/download/v0.3.1/agentmd_guard.py
+curl -fsSLO https://github.com/MysterionRise/agentmd-guard/releases/download/v0.3.1/SHA256SUMS
 grep agentmd_guard.py SHA256SUMS | shasum -a 256 -c     # Linux (coreutils): sha256sum -c; Windows: certutil -hashfile agentmd_guard.py SHA256
 python3 -I agentmd_guard.py scan .
 ```
@@ -145,7 +151,7 @@ jobs:
           persist-credentials: false
       - name: Fetch the scanner at a pinned release and verify it
         run: |
-          base=https://github.com/MysterionRise/agentmd-guard/releases/download/v0.3.0
+          base=https://github.com/MysterionRise/agentmd-guard/releases/download/v0.3.1
           curl -fsSLO "$base/agentmd_guard.py"
           curl -fsSLO "$base/SHA256SUMS"
           grep ' agentmd_guard.py$' SHA256SUMS | sha256sum -c -
@@ -611,6 +617,21 @@ the top of this page with [VHS](https://github.com/charmbracelet/vhs), a recordi
 scanner does not depend on. `PROMPT.md` is the build brief the first
 version was written from, kept for the record; where it and `SPEC.md` differ, `SPEC.md`
 is right.
+
+## Contributing
+
+Reports from real use are the most useful contribution: a file that BLOCKs but should not
+([false BLOCK](https://github.com/MysterionRise/agentmd-guard/issues/new?template=false-block.md)), an attack shape it misses
+([missed detection](https://github.com/MysterionRise/agentmd-guard/issues/new?template=missed-detection.md)), or a hook that gets in
+the way ([hook problem](https://github.com/MysterionRise/agentmd-guard/issues/new?template=hook-problem.md)). Paste the scanner's own
+`--json` excerpt, which is escaped, rather than the file.
+
+For code, start with an issue labelled
+[good first issue](https://github.com/MysterionRise/agentmd-guard/labels/good%20first%20issue): most of them already have a failing
+test waiting in `tests/`, so "done" is that test passing with `make corpus` still at BLOCK 0.
+[CONTRIBUTING.md](CONTRIBUTING.md) has the house rules (one file, standard library only, no
+subprocess or network code). Security problems go through [SECURITY.md](SECURITY.md), not a
+public issue.
 
 ## License
 
