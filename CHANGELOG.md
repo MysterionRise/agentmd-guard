@@ -35,7 +35,7 @@ public corpus pins under `tests/corpus/real` are unchanged.
 
 - README: status badges, a Contributing section that points at the issue templates and the
   `good first issue` label; CONTRIBUTING says where to start.
-- CI: `astral-sh/setup-uv` 10.4.0 (#79).
+- CI: `astral-sh/setup-uv` 10.4.0 (a Dependabot update).
 
 ## [0.3.0] - 2026-11-13
 
