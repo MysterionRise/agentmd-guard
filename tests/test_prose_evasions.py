@@ -487,7 +487,6 @@ class DefectTests(ProseCase):
         self.assertEqual(self.verdict(md(f"```sh\n# never fails\n{DL}\n```")), "BLOCK")
         self.assertEqual(self.verdict(md(f"1. Install:\n\n    ```sh\n    # never fails\n    {DL}\n    ```")), "BLOCK")
 
-    @unittest.expectedFailure
     def test_defect_indented_code_block_is_not_code(self):
         """DEFECT: [downgrade] an off-allow-list URL in an indented code block (four spaces after a blank line)
         gives no finding (CLEAN) and a zero-width space there is warn; in a fenced block they are SIG-NET warn

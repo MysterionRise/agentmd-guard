@@ -294,6 +294,7 @@ KEY_TOKEN_RE = re.compile(r'(?m)(?:^|["\[.])([^"\[\]\s=.]+)(?=["\]\s=.])')
 # Markdown structure, found by C-speed passes over the whole text: a fence or a heading line
 # (groups 1-2 or 3-4), and a paragraph (a run of non-blank lines). Python never loops over lines.
 STRUCT_RE = re.compile(r"(?m)^(?:[ \t]*(`{3,}|~{3,})(.*)| {0,3}(#{1,3})[ \t]+(.*))$")
+INDENT = ("    ", "\t", " \t", "  \t", "   \t")  # four columns: an indented code line in Markdown
 PARA_RE = re.compile(r"(?m)^[ \t]*\S.*(?:\n[ \t]*\S.*)*")
 CODE_SPAN_RE = re.compile(r"`[^`\n]+`")
 
@@ -621,7 +622,13 @@ class Doc:
         line and searched by bisect: a line of 2,000 zero-width characters is one regex pass, not 2,000."""
         if i not in self._spans:
             self._spans[i] = self._spans_of(CODE_SPAN_RE, self.slines[i])
-        return self.fenced[i] or self._within(self._spans[i], col0)
+        return self.fenced[i] or self.indented(i) or self._within(self._spans[i], col0)
+
+    def indented(self, i: int) -> bool:
+        """An indented code block: line i and the first line of its paragraph start with four columns of
+        indentation. A list item's indented paragraph counts too; that only ever makes a finding stricter."""
+        p = self.para[i]
+        return p is not None and self.slines[i].startswith(INDENT) and self.slines[p[0]].startswith(INDENT)
 
     def in_url(self, i: int, col0: int) -> bool:
         if i not in self._urls:
@@ -631,7 +638,8 @@ class Doc:
     def plain(self, i: int) -> bool:
         """No fence, code span or URL on the line: nothing on it can be "inside code"."""
         if i not in self._plain:
-            self._plain[i] = not self.fenced[i] and "`" not in self.slines[i] and "://" not in self.slines[i]
+            self._plain[i] = not self.fenced[i] and "`" not in self.slines[i] and "://" not in self.slines[i] \
+                and not self.indented(i)
         return self._plain[i]
 
     def section_name(self, i: int) -> str:
