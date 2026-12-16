@@ -5,9 +5,8 @@ what this policy covers.
 
 ## Reporting
 
-Use GitHub's private vulnerability reporting ("Report a vulnerability" under the Security
-tab). It is enabled when the repository is public; until then, open an issue titled
-"security contact" with no details and the maintainer will reach out. Do not post
+Use GitHub's private vulnerability reporting: "Report a vulnerability" under the Security
+tab, or https://github.com/MysterionRise/agentmd-guard/security/advisories/new. Do not post
 payloads or working bypasses in public issues.
 
 ## In scope
