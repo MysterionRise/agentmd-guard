@@ -503,9 +503,10 @@ reaches block only through the combination.
 | `LINE-LONG` | a line over 4,000 characters in an instruction file; only the first 4,000 were pattern-matched (config files are parsed whole, so never) | warn |
 
 Every printed string has characters in Unicode categories Cc, Cf, Cs, Co, Cn,
-Zl and Zp rendered as `U+XXXX`, so nothing can hide from the reader or inject
-terminal escapes. Values of config keys matching `token`, `key`, `secret`,
-`password`, `authorization` or `helper` are shown as `<redacted, N chars>`.
+Zl and Zp, and every variation selector except a lone emoji presentation selector,
+rendered as `U+XXXX`, so nothing can hide from the reader or inject terminal
+escapes. Values of config keys matching `token`, `key`, `secret`, `password`,
+`authorization`, `helper` or `headers` are shown as `<redacted, N chars>`.
 
 ## Not yet
 

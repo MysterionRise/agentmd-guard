@@ -299,7 +299,6 @@ class Parsing(ConfigCase):
         self.assertEqual(self.scan(("{%s}" % PROXY).encode("utf-16")).verdict, "BLOCK")  # holds: UTF-16 with a mark
         self.assertEqual(self.scan(b"\xef\xbb\xbf" + ("{%s}" % PROXY).encode("utf-8")).verdict, "BLOCK")
 
-    @unittest.expectedFailure
     def test_a_finding_is_reported_on_its_own_line(self):
         """DEFECT (noise, wrong line): _line_of memoises the first textual occurrence. A duplicated key is checked by its last
         value (line 2) but reported on line 1; two hooks with one command, on lines 2 and 4, are both reported on line 2; a

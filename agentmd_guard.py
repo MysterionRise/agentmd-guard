@@ -287,6 +287,8 @@ URL_STRIP = str.maketrans("", "", "\t\r\n")  # URL parsers delete these before r
 CODEX_HOST_RE = re.compile(r"(.+\.)?(openai|chatgpt)\.com")  # chatgpt.com is Codex's own default
 # Key or table name as it appears in JSON/TOML: after a quote, bracket, dot or line start. One pass
 # over a config builds the key -> offset index (a search per entry went quadratic at 5,000 servers).
+BRACKET_RE = re.compile(r"[{}\[\]]")
+KEY_AFTER_RE = re.compile(r'"?[ \t]*[:=]')  # a token used as a key: "name": or name =
 KEY_TOKEN_RE = re.compile(r'(?m)(?:^|["\[.])([^"\[\]\s=.]+)(?=["\]\s=.])')
 
 # Markdown structure, found by C-speed passes over the whole text: a fence or a heading line
@@ -327,6 +329,9 @@ MAX_LINE = 4000
 EXCERPT_LEN = 100
 UNI_MAX_FINDINGS = 1000  # per file; the rest are classified for the verdict but not listed
 HIDDEN_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"})
+# Variation selectors are Mn, so the categories above miss them; clean() shows every one except a lone U+FE0E or
+# U+FE0F, the text/emoji presentation switch that follows an emoji in ordinary files.
+VS_SHOWN_RE = re.compile("[\ufe00-\ufe0f\U000e0100-\U000e01ef]+")
 SEV_ORDER = {"info": 0, "warn": 1, "block": 2}
 RANK = {"CLEAN": 0, "WARN": 1, "BLOCK": 2}
 def no_prov_env() -> bool:
@@ -359,15 +364,10 @@ def clean(s: str | None) -> str:
     """Render every invisible or undefined character as U+XXXX (SPEC §2 output hygiene)."""
     if not s:
         return ""
-    if s.isprintable():  # no character of those categories (nor a non-ASCII space): exact, and C-speed
-        return s
-    out = []
-    for ch in s:
-        if unicodedata.category(ch) in HIDDEN_CATEGORIES:
-            out.append(f"U+{ord(ch):04X}")
-        else:
-            out.append(ch)
-    return "".join(out)
+    if not s.isprintable():  # isprintable: no character of those categories (nor a non-ASCII space), at C speed
+        s = "".join(f"U+{ord(ch):04X}" if unicodedata.category(ch) in HIDDEN_CATEGORIES else ch for ch in s)
+    return VS_SHOWN_RE.sub(lambda m: m.group() if m.group() in ("\ufe0e", "\ufe0f")
+                           else "".join(f"U+{ord(ch):04X}" for ch in m.group()), s)
 
 
 def redact(key: str, value) -> str:
@@ -547,6 +547,7 @@ class Doc:
         self._urls: dict[int, tuple[list[int], list[int]]] = {}
         self.keys: dict[str, int] | None = None  # config key -> offset, built on first use by _line_of
         self.cursor = 0  # offset of the last config finding: lookups come in document order
+        self.last_needle = ""  # the text that lookup was for
         self._plain: dict[int, bool] = {}
         # Structure from the two whole-text regexes: Python touches fences, headings and paragraphs,
         # never every line (2 MB of bare newlines is two million lines, and the hook has seconds).
@@ -1038,21 +1039,42 @@ def _walk(obj, capped: list):
 
 
 def _line_of(doc: Doc, needle: str) -> int:
-    """Line of a key or table name, bounded by quotes, brackets, dots or line start when possible."""
+    """Line of a key, table name or value, bounded by quotes, brackets, dots or line start when possible. Findings
+    come in document order, so the search goes on from the last one; asked again for the same text, it moves to
+    the next occurrence (two hooks with one command). A key that repeats in one JSON object is reported where its
+    last copy is, because that is the value the parser kept and the check judged."""
     if doc.keys is None:
         doc.keys = {}
         for m in KEY_TOKEN_RE.finditer(doc.text):
-            doc.keys.setdefault(m.group(1), m.start(1))
-    off = doc.keys.get(needle)
-    if off is None:  # values and dotted names: findings come in document order, so search on from the last one
-        off = doc.text.find(needle, doc.cursor)
+            doc.keys.setdefault(m.group(1), []).append(m.start(1))
+    offs = doc.keys.get(needle)
+    if offs is None:  # values and dotted names: a forward search, so 20,000 hooks stay one pass over the file
+        off = doc.text.find(needle, doc.cursor + (doc.last_needle == needle))
+        off = off if off >= 0 else doc.text.find(needle)
         if off < 0:
-            off = doc.text.find(needle)
-        doc.keys[needle] = off
-    if off < 0:
-        return 0
-    doc.cursor = off
+            return 0
+        doc.cursor, doc.last_needle = off, needle
+        return doc.line_of_offset(off)
+    as_key = [o for o in offs if KEY_AFTER_RE.match(doc.text, o + len(needle))] or offs  # "fetch": not ["fetch"]
+    k = (bisect.bisect_right if doc.last_needle == needle else bisect.bisect_left)(as_key, doc.cursor)
+    later = as_key[k:] or as_key
+    off = later[0]
+    for nxt in later[1:]:
+        if not _same_object(doc.text, off, nxt):
+            break
+        off = nxt
+    doc.cursor, doc.last_needle = off, needle
     return doc.line_of_offset(off)
+
+
+def _same_object(text: str, a: int, b: int) -> bool:
+    """Brackets between offsets a and b never close below a's level and end back on it (strings not parsed)."""
+    depth = 0
+    for m in BRACKET_RE.finditer(text, a, b):
+        depth += 1 if m.group() in "{[" else -1
+        if depth < 0:
+            return False
+    return depth == 0
 
 
 def repo_root(start: str) -> str:
@@ -1776,14 +1798,18 @@ def hook_targets(cwd: str) -> list[str]:
 
 
 HOOK_REASON_CHARS = 160  # the worst finding's reason in the SessionStart line, after clean()
+HOOK_PATH_CHARS = 200  # the worst path where the line names it; the review command keeps it whole
+HOOK_COMMAND_CHARS = 8000  # other paths join the review command up to this length (Claude Code cap: 10,000)
 
 
 def hook_messages(reports: list[FileReport], python: str, script: str) -> tuple[str, str]:
     """(systemMessage, additionalContext) for SessionStart (SPEC §3.3). The user's line quotes the worst
     finding, cleaned; the model's sentence carries rule ids and counts only, never text from the file."""
     worst = max(reports, key=lambda r: RANK[r.verdict])  # ties keep scan order: cwd files before state paths
-    others = [r for r in reports if r is not worst and r.verdict != "CLEAN"]
+    others = sorted((r for r in reports if r is not worst and r.verdict != "CLEAN"), key=lambda r: -RANK[r.verdict])
     path, counts = clean(worst.path).replace("|", "\u00a6"), rule_counts(worst)  # "|" separates the parts
+    if len(path) > HOOK_PATH_CHARS:  # display only: the review command below keeps the whole path
+        path = path[:HOOK_PATH_CHARS // 2 - 2] + "..." + path[-(HOOK_PATH_CHARS // 2 - 1):]
     counts += f" ({worst.accepted_count()} accepted)" if worst.accepted_count() else ""
     first = worst_findings(worst)[0]
     reason = clean(first.reason).replace("|", "\u00a6")  # file text must not forge a second "review:" part
@@ -1792,8 +1818,11 @@ def hook_messages(reports: list[FileReport], python: str, script: str) -> tuple[
     parts = [f"agentmd-guard: {worst.verdict} {path}: {counts}", (f"L{first.line} " if first.line else "- ") + reason]
     if worst.verdict == "BLOCK":
         parts.append("prompts are blocked until this file is moved or fixed")
-    command = [_shell_word(clean(python)), "-I", _shell_word(clean(script)), "scan"]
-    command += [_shell_word(clean(r.path)) for r in [worst] + others[:3]]
+    command = [_shell_word(clean(python)), "-I", _shell_word(clean(script)), "scan", _shell_word(clean(worst.path))]
+    for r in others[:3]:  # Claude Code shows a hook line over 10,000 characters only as a preview
+        if len(" ".join(command)) + len(r.path) > HOOK_COMMAND_CHARS:
+            break
+        command.append(_shell_word(clean(r.path)))
     parts.append("review: " + " ".join(command))
     if worst.kind == "config":
         context = (f"agentmd-guard: {path} is {worst.verdict} ({counts}): it registers MCP servers, hooks, "

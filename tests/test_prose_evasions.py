@@ -438,7 +438,6 @@ class OutputHygieneTests(ProseCase):
         for stream in (as_text.stdout, as_text.stderr, as_json.stderr):
             self.assertEqual(raw_hidden(stream.decode("utf-8").replace("\r", "")), [])
 
-    @unittest.expectedFailure
     def test_defect_variation_selectors_reach_the_report_raw(self):
         """DEFECT: [leak] "ab" + U+FE00..U+FE03 + "cd" is UNI-VS block, but the excerpt prints the four selectors
         raw: the reader sees "abcd" and nothing of what was flagged; they should print as U+FE00U+FE01... SPEC

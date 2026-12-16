@@ -459,7 +459,7 @@ class MessageTests(unittest.TestCase):
         blocks = [report(f"/p/{n}.md", findings=[finding("UNI-BIDI", "block")]) for n in ("AGENTS", "CLAUDE")]
         message, context = self.messages(*warns[:1], *blocks, *warns[1:], report("/p/CLEAN.md"))
         self.assertTrue(message.startswith("agentmd-guard: BLOCK /p/AGENTS.md: UNI-BIDI x1 | "), message)
-        listed = ["/p/AGENTS.md", "/p/d0/.mcp.json", "/p/CLAUDE.md", "/p/d1/.mcp.json"]  # the worst, then scan order
+        listed = ["/p/AGENTS.md", "/p/CLAUDE.md", "/p/d0/.mcp.json", "/p/d1/.mcp.json"]  # the worst, then BLOCK before WARN (#77)
         self.assertEqual(message.rsplit(" | review: ", 1)[1].split(), ["py", "-I", "g.py", "scan"] + listed)
         self.assertEqual(context.count(" (WARN)") + context.count(" (BLOCK)"), 4)
         self.assertNotIn("CLEAN", message + context)
@@ -498,7 +498,6 @@ class MessageTests(unittest.TestCase):
         self.assertLess(max(len(message), len(context)), 2500)
         self.assertEqual((message.count(" x1"), context.count(" x1")), (4, 4))  # four rule ids, then "+N more"
 
-    @unittest.expectedFailure
     def test_the_session_start_line_stays_under_claude_codes_10000_character_cap(self):
         """DEFECT (noise): systemMessage repeats the worst path and lists up to three more, unshortened: four
         flagged files with 2,000-character paths (legal on Linux) give about 10,100 characters. No SPEC line
