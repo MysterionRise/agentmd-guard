@@ -404,10 +404,17 @@ What an entry means, and why it is safe to have:
   the finding back. Its `level` is always `warn`; `about` repeats the finding so you can
   read the file later. Entries written by 0.3 (the SHA-256 of the whole file and a line
   number) still work and go stale at the first edit.
-- An entry for an instruction file binds the rule and the text of the flagged line, so it
-  survives lines moving and goes stale when that line changes. Lines you accepted apart that
-  end up in one section, where together they make a block, are judged as that block and nothing
-  of it is accepted.
+- An entry for an instruction file binds the rule and the paragraph or fenced block that holds
+  the flagged line, indentation included, so it survives the paragraph moving and goes stale when
+  anything in it changes. A paragraph or block over 4,000 characters is not offered. Lines you
+  accepted apart that end up in one section, where together they make a block, are judged as that
+  block and nothing of it is accepted.
+- An accepted hook, helper or MCP server also binds the file's environment tables, since a command
+  can be redirected through a variable set there; any change to them brings it back.
+- `accept` prints what each entry binds, in full, before the command. It prints a command to
+  paste only for a path made of letters, digits and plain punctuation; for any other path it
+  names the file and leaves the command to you, because a folder name in a repository you did
+  not write is the writer's choice.
 - A bound entry binds what it names and nothing around it. Text added next to an accepted
   server or hook (a comment, an unrelated key) is not part of what you accepted, so read
   the whole file again when a report shows something new in it.

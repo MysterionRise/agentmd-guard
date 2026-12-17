@@ -15,6 +15,11 @@ Rule ids are named, never their trigger phrases: see `docs/rules.md` for those.
   cache folder had no finding, where it is a warn). Only the exact entry the installer writes, run
   by an interpreter the running scanner counts as its own, is skipped now. Found in this release's
   red-team round.
+- The `review:` command in the session-start line, and the new `accept:` command, carry a scanned
+  path only when it is made of letters, digits and plain punctuation. A folder name with a quote,
+  `$`, a backtick or a curly quote (which PowerShell reads as a quote even inside double quotes)
+  could otherwise turn the pasted command into another one. For such a path the line names the
+  file and leaves the command to you.
 
 ### Added
 
@@ -34,7 +39,9 @@ Rule ids are named, never their trigger phrases: see `docs/rules.md` for those.
   written until you run that command. The `accept:` line at the end of a report now names this
   command instead of carrying a JSON array to paste by hand.
 - A signature warn in an instruction file can be accepted (#60): the `accept:` line offers an
-  entry that binds the rule and the text of the flagged line. A project or global agent file
+  entry that binds the rule and the paragraph or fenced block holding the flagged line (a hit can
+  span lines, and a pre-execution block runs every line in it); one over 4,000 characters is not
+  offered. A project or global agent file
   with an ordinary install note no longer warns at every session start once you have read it.
   Hidden text, Unicode, provenance and file-level findings are never offered, and lines that
   combine into a block stay a block.

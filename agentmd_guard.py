@@ -370,6 +370,7 @@ class Finding:
     # What an allowlist entry binds for a config finding: [key path, value] of the server, hook entry or setting
     # the finding is about. Hashed only when an entry could match it; never printed.
     bound: list | None = dataclasses.field(default=None, repr=False, compare=False)
+    digest: str | None = dataclasses.field(default=None, repr=False, compare=False)  # of bound, once
 
     def as_json(self) -> dict:
         return {"rule": self.rule, "severity": self.severity, "line": self.line, "col": self.col,
@@ -998,8 +999,26 @@ def detect_signatures(doc: Doc) -> list[Finding]:
             findings.append(doc.finding("SIG-NET", "block", i, col0, reason + ", beside an execution hit"))
         else:
             findings.append(doc.finding("SIG-NET", "warn", i, col0, reason))
-    for f in findings:  # an allowlist entry for a prose finding binds the text of its line
-        f.bound = ["line", doc.lines[f.line - 1].strip()]
+    # An allowlist entry for a prose finding binds the paragraph or fenced block that holds its line, indentation
+    # kept: a hit can span lines, and a pre-execution block runs every line in it. Hashed once per unit.
+    units: dict[int, tuple[int, int]] = {}
+    texts: dict[tuple[int, int], tuple[str | None, str | None]] = {}
+    for f in findings:
+        i = f.line - 1
+        if doc.fenced[i] and i not in units:
+            a, b = i, i
+            while a > 0 and doc.fenced[a - 1] and a - 1 not in units:
+                a -= 1
+            a = units[a - 1][0] if a > 0 and a - 1 in units else a
+            while b + 1 < len(doc.fenced) and doc.fenced[b + 1]:
+                b += 1
+            units.update(dict.fromkeys(range(a, b + 1), (a, b)))
+        unit = units[i] if doc.fenced[i] else (doc.para[i] or (i, i))
+        if unit not in texts:
+            text = "\n".join(ln.rstrip() for ln in doc.lines[unit[0]:unit[1] + 1])
+            texts[unit] = (text, _canon_digest(["lines", text])) if len(text) <= BIND_TEXT_MAX else (None, None)
+        if texts[unit][0] is not None:
+            f.bound, f.digest = ["lines", texts[unit][0]], texts[unit][1]
     # SIG-QUOTE downgrades first (never a paragraph that addresses the agent), then the
     # per-section combination rule.
     cache, addressed = {}, addressed_paragraphs(doc)
@@ -1267,7 +1286,7 @@ def _command_risk(command: str, args: list[str], project: str, memo: dict) -> st
 
 
 def _bind(f: Finding, keys: list, value) -> Finding:
-    f.bound = [list(keys), value]
+    f.bound = [list(keys), value] if value is not None else None
     return f
 
 
@@ -1284,7 +1303,7 @@ def _check_hooks(hooks: dict, doc: Doc, out: list[Finding], keys: list) -> None:
     ~/.claude/hooks included). Block when a command downloads and runs code, names a path in a folder
     the web can write to, or carries inline code; warn otherwise, which the user can accept. Every key a
     host reads a command from is judged and the worst is the one reported."""
-    project, script, memo = _project_of(doc), os.path.realpath(__file__), {}
+    project, script, memo, groups_seen = _project_of(doc), os.path.realpath(__file__), {}, {}
     for event, matchers in hooks.items():
         for matcher in (matchers if isinstance(matchers, list) else []):
             entries = [] if not isinstance(matcher, dict) else matcher["hooks"] if isinstance(matcher.get("hooks"), list) \
@@ -1293,7 +1312,10 @@ def _check_hooks(hooks: dict, doc: Doc, out: list[Finding], keys: list) -> None:
                 if not isinstance(entry, dict):
                     continue
                 at = [*keys, str(event)]
-                bound = {"matcher": matcher.get("matcher") if matcher is not entry else None, "entry": entry}
+                if id(matcher) not in groups_seen:  # the matcher and its siblings, hashed once per group
+                    groups_seen[id(matcher)] = _canon_digest({k: v for k, v in matcher.items() if k != "hooks"}) \
+                        if matcher is not entry else "flat"
+                bound = {"group": groups_seen[id(matcher)], "entry": entry} if groups_seen[id(matcher)] else None
                 args = [str(a) for a in entry["args"]] if isinstance(entry.get("args"), list) else []
                 commands = [(k, entry[k]) for k in HOOK_COMMAND_KEYS if isinstance(entry.get(k), str) and entry[k].strip()]
                 if _own_entry(entry, script):
@@ -1468,6 +1490,15 @@ def _config_findings(data, doc: Doc) -> list[Finding]:
             m = URL_RE.match(raw)
             if "\\" in raw or not CODEX_HOST_RE.fullmatch(_host_of(m.group(1) if m else raw)):
                 out.append(doc.finding("CFG-BASEURL", "block", _line_of(doc, key), 0, f"{dotted} = {redact(key, value)}"))
+    # A command can be redirected through the file's own environment ($LINT_CMD, PATH): an accepted hook, helper
+    # or server stays accepted only while those tables are unchanged too.
+    runs = [f for f in out if f.bound is not None and f.rule in ("CFG-HOOK", "CFG-HELPER", "CFG-MCP", "CFG-MCP-REMOTE",
+                                                                 "CFG-MCP-UNPINNED")]
+    if runs:
+        policy = data.get("shell_environment_policy")
+        env = _canon_digest([data.get("env"), policy.get("set") if isinstance(policy, dict) else None])
+        for f in runs:
+            f.bound = [*f.bound, env] if env else None
     if capped:
         out.append(Finding("CFG-UNPARSEABLE", "warn", 0, 0, "(file)", "cannot parse config (nesting too deep) below "
                            f"level {CFG_MAX_DEPTH}; the levels above were checked", ""))
@@ -1566,14 +1597,26 @@ Allowlist = dict[tuple[str, str], set[tuple[str, object]]]
 BOUND = "bound"  # never a 64-digit hex digest, so the two forms cannot collide
 ACCEPT_SHOWN = 20  # entries printed on the accept: line
 HEX64 = re.compile(r"[0-9a-f]{64}")
+BIND_TEXT_MAX = 4000  # a prose unit longer than this is not offered: the user could not read what they accept
 
 
-def bind_of(f: Finding) -> str:
-    """The digest an entry in the bound form names: the key path and value of the server, hook entry or setting
-    the finding is about, as canonical JSON. A change to that value, or the same value at another key path,
-    gives another digest; a change elsewhere in the file does not."""
-    canon = json.dumps(f.bound, sort_keys=True, separators=(",", ":"), ensure_ascii=True, default=str)
+def _canon_digest(value) -> str | None:
+    """SHA-256 of value as canonical JSON; None when it cannot be serialised (nested past what json.dumps can
+    walk): such a value is never accepted, and never crashes the hook."""
+    try:
+        canon = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True, default=str)
+    except (RecursionError, ValueError):
+        return None
     return hashlib.sha256(canon.encode("ascii")).hexdigest()
+
+
+def bind_of(f: Finding) -> str | None:
+    """The digest an entry in the bound form names. Config: the key path and value of the server, hook entry or
+    setting the finding is about, and for anything that runs a command the file's environment tables too.
+    Prose: the paragraph or fenced block holding the line. None when it cannot be bound."""
+    if f.digest is None and f.bound is not None:
+        f.digest = _canon_digest(f.bound)
+    return f.digest
 
 
 def allowlist_path() -> str:
@@ -1588,8 +1631,10 @@ def read_allowlist() -> tuple[list | None, str]:
     path = allowlist_path()
     try:
         st = os.lstat(path)
-    except OSError:
+    except FileNotFoundError:
         return [], ""
+    except OSError as exc:  # there may be a file: never report it as empty, or a merge would overwrite it
+        return None, exc.strerror or type(exc).__name__
     if not stat.S_ISREG(st.st_mode):
         return None, "not a regular file"
     if os.name != "nt":  # Windows has no owner uid or group/other bits in st_mode
@@ -1619,26 +1664,28 @@ def load_allowlist() -> Allowlist:
         return {}
     allow: Allowlist = {}
     for i, e in enumerate(entries):
-        base = isinstance(e, dict) and isinstance(e.get("path"), str) and isinstance(e.get("rule"), str) \
-            and e["rule"].startswith(("CFG-", "SIG-"))
-        line = e.get("line") if isinstance(e, dict) else None
-        bound = base and "bind" in e
-        if bound:
-            why = "" if isinstance(e["bind"], str) and HEX64.fullmatch(e["bind"]) and e.get("level") == "warn" \
-                else 'needs a bind digest and "level": "warn" (only warn-level findings can be accepted)'
-        else:
-            ok = base and e["rule"].startswith("CFG-") and isinstance(e.get("sha256"), str) \
-                and HEX64.fullmatch(e["sha256"]) is not None and isinstance(line, int) and not isinstance(line, bool)
-            why = "" if ok else "needs path, a CFG-* or SIG-* rule, bind and level; or a CFG-* rule, sha256 and line"
-        if not why and in_download_dir(e["path"], resolve=False):
-            why = "path under a web-writable folder"
+        why = entry_problem(e)
         if why:
             print(f"agentmd-guard: ignoring entry {i} of {clean(path)}: {why}", file=sys.stderr)
-        elif bound:
+        elif "bind" in e:
             allow.setdefault((e["path"], BOUND), set()).add((e["rule"], e["bind"]))
         else:
-            allow.setdefault((e["path"], e["sha256"]), set()).add((e["rule"], line))
+            allow.setdefault((e["path"], e["sha256"]), set()).add((e["rule"], e["line"]))
     return allow
+
+
+def entry_problem(e) -> str:
+    """Why an allowlist entry cannot be used, or "" when it can."""
+    if not (isinstance(e, dict) and isinstance(e.get("path"), str) and isinstance(e.get("rule"), str)
+            and e["rule"].startswith(("CFG-", "SIG-"))):
+        return "needs path, a CFG-* or SIG-* rule, bind and level; or a CFG-* rule, sha256 and line"
+    if "bind" in e:
+        if not (isinstance(e["bind"], str) and HEX64.fullmatch(e["bind"]) and e.get("level") == "warn"):
+            return 'needs a bind digest and "level": "warn" (only warn-level findings can be accepted)'
+    elif not (e["rule"].startswith("CFG-") and isinstance(e.get("sha256"), str) and HEX64.fullmatch(e["sha256"])
+              and isinstance(e.get("line"), int) and not isinstance(e.get("line"), bool)):
+        return "needs path, a CFG-* or SIG-* rule, bind and level; or a CFG-* rule, sha256 and line"
+    return "path under a web-writable folder" if in_download_dir(e["path"], resolve=False) else ""
 
 
 def _acceptable(f: Finding) -> bool:
@@ -1667,13 +1714,19 @@ def accept_entries(report: FileReport, shown: int = ACCEPT_SHOWN) -> tuple[list[
     dicts, and the total. One realpath call, not one per finding (Windows: about a millisecond each)."""
     if report.kind == "skipped" or report.sha256 is None or report.verdict != "WARN":
         return [], 0
-    hits = [f for f in report.findings if _acceptable(f)]
+    hits = offerable(report)
     real, today = os.path.realpath(report.path), datetime.date.today().isoformat()
     return [{"path": real, "rule": f.rule, "bind": bind_of(f), "level": "warn",
              "about": clean(f.reason + (f" | {f.excerpt}" if f.excerpt else ""))[:160],
-             "scanner": __version__, "added": today} if f.bound is not None else
+             "scanner": __version__, "added": today} if bind_of(f) else
             {"path": real, "sha256": report.sha256, "rule": f.rule, "line": f.line, "scanner": __version__, "added": today}
             for f in hits[:shown]], len(hits)
+
+
+def offerable(report: FileReport) -> list[Finding]:
+    """The findings an accept entry can be written for: acceptable, and bound (a prose finding needs its unit;
+    a config finding may fall back to the whole-file form)."""
+    return [f for f in report.findings if _acceptable(f) and (bind_of(f) or report.kind == "config")]
 
 
 def _detect(path: str, text: str, kind: str, findings: list[Finding], no_prov: bool) -> list[dict]:
@@ -1752,6 +1805,13 @@ def rule_counts(report: FileReport, limit: int = 4) -> str:
     return ", ".join(shown)
 
 
+def pasteable(path: str) -> bool:
+    """Only letters, digits and plain punctuation: a path a shell cannot read as anything but a path, in sh, zsh,
+    fish, cmd or PowerShell (which expands $ and treats curly quotes as quotes even inside double quotes). A
+    folder name in a cloned repository is the attacker's choice, so anything else never goes into a command."""
+    return bool(path) and all(c.isalnum() or c in " _./\\:+,=@~-" for c in path)
+
+
 def _shell_word(s: str) -> str:
     """One argument of the copy-paste commands the hook prints: shlex on POSIX, double quotes on Windows."""
     if os.name == "nt":
@@ -1821,11 +1881,16 @@ def closing_lines(report: FileReport, with_path: bool, refusal: bool = False) ->
                      "or it arrived by download.")
     else:
         lines.append("next: read the flagged lines before starting an agent here.")
-    n = sum(1 for f in report.findings if _acceptable(f)) if verdict == "WARN" and report.sha256 else 0
+    n = len(offerable(report)) if verdict == "WARN" and report.sha256 else 0
     if n:  # the scanner never writes the allowlist: accept prints what the user may run
-        command = " ".join([_shell_word(clean(sys.executable)), "-I", _shell_word(clean(os.path.realpath(__file__))),
-                            "accept", _shell_word(clean(report.path))])
-        lines.append(f"accept: if the {n} flagged {'entry is' if n == 1 else 'entries are'} yours, run: {command}")
+        what = f"accept: if the {n} flagged {'entry is' if n == 1 else 'entries are'} yours, run"
+        if pasteable(report.path):
+            command = " ".join([_shell_word(clean(sys.executable)), "-I", _shell_word(clean(os.path.realpath(__file__))),
+                                "accept", _shell_word(report.path)])
+            lines.append(f"{what}: {command}")
+        else:
+            lines.append(f"{what} the accept command on the file named above (its path has characters a shell could "
+                         "read as code, so no command is printed for it)")
     return lines
 
 
@@ -1923,16 +1988,25 @@ def cmd_accept(args) -> int:
     for p in discover(args.paths, False):
         report = scan_file(p, allow, no_prov, p in args.paths)
         entries, _ = accept_entries(report, len(report.findings))
-        hits = [f for f in report.findings if _acceptable(f)]
+        hits = offerable(report)
+        unbound = sum(1 for f in report.findings if _acceptable(f)) - len(hits)
         if report.verdict == "BLOCK":
             print(f"{clean(report.path)}: BLOCK, which cannot be accepted yet; nothing is offered for this file")
         elif not entries:
             print(f"{clean(report.path)}: {report.verdict}, nothing to accept")
         else:
             print(f"{clean(report.path)}: {len(entries)} finding{'s' if len(entries) > 1 else ''} you can accept")
-            for f in hits:
-                print(f"  L{f.line:<5} {f.rule:<16} {clean(f.reason)}" + (f"  | {clean(f.excerpt)}" if f.excerpt else ""))
+            for f in hits:  # what each entry binds, in full: the user accepts what they read here
+                print(f"  L{f.line:<5} {f.rule:<16} {clean(f.reason)}")
+                if f.bound and f.bound[0] == "lines":
+                    print("\n".join("      > " + clean(ln) for ln in f.bound[1].split("\n")))
+                elif f.bound:
+                    shown = clean(mask(json.dumps({"at": f.bound[0], "value": f.bound[1]}, ensure_ascii=False, default=str), None))
+                    print("      binds " + (shown if len(shown) <= 600 else shown[:600] + f"... ({len(shown) - 600} more characters)"))
             new += entries
+        if unbound:
+            print(f"  {unbound} more finding{'s' if unbound > 1 else ''} cannot be accepted: the paragraph or block "
+                  f"{'they are' if unbound > 1 else 'it is'} in is over {BIND_TEXT_MAX:,} characters or cannot be read whole")
     if not new:
         return 0
     path = allowlist_path()
@@ -1941,8 +2015,10 @@ def cmd_accept(args) -> int:
         print(f"\n{clean(path)} cannot be read ({why}), so nothing is merged. Add these entries to its array "
               f"by hand:\n{json.dumps(new, ensure_ascii=True)}")
         return 1
-    held = {(o.get("path"), o.get("rule"), o.get("bind")) for o in old if isinstance(o, dict)}
-    merged = old + [e for e in new if (e["path"], e["rule"], e.get("bind")) not in held]
+    def key(e):
+        return tuple(str(e.get(k)) for k in ("path", "rule", "bind", "sha256", "line"))
+    held = {key(o) for o in old if not entry_problem(o)}  # an entry the loader ignores holds nothing
+    merged = old + [e for e in new if key(e) not in held]
     payload = json.dumps(merged, ensure_ascii=True)  # one line: JSON escapes every line break
     added = len(merged) - len(old)
     if not added:
@@ -1951,7 +2027,8 @@ def cmd_accept(args) -> int:
     what = f"{added} new entr{'y' if added == 1 else 'ies'}"
     if old:
         what = f"the {len(old)} entr{'y' if len(old) == 1 else 'ies'} it holds and {what}"
-    print(f"\nIf every finding listed above is yours, run this in a terminal. It writes {clean(path)} with {what}:\n")
+    shell = "" if os.name == "nt" else " (a POSIX shell: sh, bash or zsh)"
+    print(f"\nIf every finding listed above is yours, run this in a terminal{shell}. It writes {clean(path)} with {what}:\n")
     if os.name == "nt":  # no here-documents in cmd or PowerShell 5: the content, and where it goes
         print(f"(save this line as the whole content of {clean(path)})\n{payload}")
     else:
@@ -2063,12 +2140,13 @@ def hook_messages(reports: list[FileReport], python: str, script: str) -> tuple[
     parts = [f"agentmd-guard: {worst.verdict} {path}: {counts}", (f"L{first.line} " if first.line else "- ") + reason]
     if worst.verdict == "BLOCK":
         parts.append("prompts are blocked until this file is moved or fixed")
-    command = [_shell_word(clean(python)), "-I", _shell_word(clean(script)), "scan", _shell_word(clean(worst.path))]
-    for r in others[:3]:  # Claude Code shows a hook line over 10,000 characters only as a preview
-        if len(" ".join(command)) + len(r.path) > HOOK_COMMAND_CHARS:
-            break
-        command.append(_shell_word(clean(r.path)))
-    parts.append("review: " + " ".join(command))
+    command = [_shell_word(clean(python)), "-I", _shell_word(clean(script)), "scan"]
+    for r in [worst, *others[:3]]:  # only paths a shell cannot misread; the line names the worst file either way
+        if not pasteable(r.path) or len(" ".join(command)) + len(r.path) > HOOK_COMMAND_CHARS:
+            continue  # Claude Code shows a hook line over 10,000 characters only as a preview
+        command.append(_shell_word(r.path))
+    parts.append("review: " + (" ".join(command) if len(command) > 4 else "run scan on the file named above (its path "
+                                                                          "has characters a shell could read as code)"))
     if worst.kind == "config":
         context = (f"agentmd-guard: {path} is {worst.verdict} ({counts}): it registers MCP servers, hooks, "
                    "permissions or environment that an earlier session may have added. Do not add, change or "

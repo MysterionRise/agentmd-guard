@@ -403,11 +403,14 @@ class AllowlistTests(Base):
         self.assertNotIn("accepted", message)
 
     def test_accept_line_round_trips_a_path_with_spaces_quotes_and_non_ascii(self):
+        plain = self.put(self.home, "a \u0141\u4e2d dir", "my cfg.json", data=WARN_CFG)
+        line = next(ln for ln in guard.closing_lines(guard.scan_file(plain, {}), False) if ln.startswith("accept: "))
+        if POSIX:  # the command the line offers names the file whole
+            self.assertEqual(shlex.split(line.split(" run: ", 1)[1])[-2:], ["accept", plain])
         folder = "it's a \u0141\u4e2d dir" + (' "q"' if POSIX else "")
         path = self.put(self.home, folder, "my cfg.json", data=WARN_CFG)
         line = next(ln for ln in guard.closing_lines(guard.scan_file(path, {}), False) if ln.startswith("accept: "))
-        if POSIX:  # the command the line offers names the file whole
-            self.assertEqual(shlex.split(line.split(" run: ", 1)[1])[-2:], ["accept", path])
+        self.assertIn("run the accept command on the file named above", line)  # a quote: no command for it
         code, out, _ = self.call(guard.main, ["accept", path])
         payload = next(ln for ln in out.splitlines() if ln.startswith("["))
         self.assertTrue(payload.isascii(), payload)
@@ -493,14 +496,22 @@ class MessageTests(unittest.TestCase):
         self.assertEqual(context.count(" (WARN)") + context.count(" (BLOCK)"), 4)
         self.assertNotIn("CLEAN", message + context)
 
-    def test_the_review_command_survives_spaces_and_quotes(self):
-        python, script, path = "/Jane Doe/python3", "/it's/agentmd_guard.py", '/p/a "b" c/AGENTS.md'
+    def test_the_review_command_survives_spaces_and_never_carries_a_path_a_shell_could_misread(self):
+        """A folder name in a cloned repository is the attacker's choice. A path of letters, digits, spaces and
+        plain punctuation is quoted into the command; one with a quote, $, a backtick or a curly quote (PowerShell
+        reads those even inside double quotes) is left out, and the line says to run scan on the file named."""
+        python, script, path = "/Jane Doe/python3", "/it's/agentmd_guard.py", "/p/a b \u0141\u4e2d/AGENTS.md"
         message, _ = self.messages(report(path, findings=[finding("UNI-BIDI", "block")]), python=python, script=script)
         command = message.rsplit(" | review: ", 1)[1]
         if POSIX:
             self.assertEqual(shlex.split(command), [python, "-I", script, "scan", path])
         else:
             self.assertTrue(command.startswith(f'"{python}" -I {script} scan "'), command)
+        for odd in ('/p/a "b" c/AGENTS.md', "/p/$(id)/AGENTS.md", "/p/a`b/AGENTS.md", "/p/\u201cx\u201d/AGENTS.md"):
+            with self.subTest(path=odd):
+                message, _ = self.messages(report(odd, findings=[finding("UNI-BIDI", "block")]))
+                self.assertTrue(message.endswith(" | review: run scan on the file named above (its path has "
+                                                 "characters a shell could read as code)"), message[-120:])
 
     def test_the_context_carries_paths_verdicts_rule_ids_and_counts_only(self):
         text = finding("CFG-MCP", "warn", 7, "ZZTOP reason", "ZZTOP section", "ZZTOP excerpt", "ZZTOP decoded")
