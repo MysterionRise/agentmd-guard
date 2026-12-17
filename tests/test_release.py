@@ -42,7 +42,9 @@ class VersionTests(unittest.TestCase):
 
     def test_readme_quickstart_pins_the_released_version(self):
         with open(os.path.join(REPO, "README.md"), encoding="utf-8") as fh:
-            pins = set(re.findall(r"/releases/download/v(\d+\.\d+\.\d+)/", fh.read()))
+            text = fh.read()
+        pins = set(re.findall(r"/releases/download/v(\d+\.\d+\.\d+)/", text))
+        pins |= set(re.findall(r'\$v = "v(\d+\.\d+\.\d+)"', text))  # the PowerShell quickstart names it once
         self.assertEqual(pins, {pyproject_version()}, "the quickstart must download the version being released")
 
 

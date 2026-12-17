@@ -70,6 +70,12 @@ Rule ids are named, never their trigger phrases: see `docs/rules.md` for those.
 
 ### Changed
 
+- README: a quickstart that works on a stock Mac (how to get Python 3.11 or newer through uv or
+  Homebrew) and on Windows (a PowerShell block), one place to keep the file, upgrade and removal
+  steps, and the three ordinary causes of a BLOCK before you install the hooks. Corrected: which
+  hosts are exempt from the URL check, what the tool writes outside the folders you scan (also
+  in SECURITY.md), the share of WARN files, gaps closed in 0.3.1, the Windows allowlist checks.
+  `SPEC.md` and `PROMPT.md` are marked as the design record of the first versions.
 - A scan of several files ends with one line for the whole run: the count of each verdict, the worst
   file and its rule ids. The last file's verdict line was easy to read as the run's: a scan could
   end on a WARN line and exit 2.

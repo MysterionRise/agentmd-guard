@@ -41,14 +41,32 @@ versions. Pin a release.
 
 ## Quickstart
 
-One file, standard library only, nothing to install. Python 3.11 or newer: on 3.9 or
-3.10 the script says so on one line and exits 3.
+One file, standard library only, nothing to install. It needs Python 3.11 or newer; on 3.9 or
+3.10 the script says so on one line and exits 3. Keep the file where it will stay (for example
+`~/bin`): the hook records its absolute path, and `hook --install` refuses to run from
+Downloads, Desktop or a temp folder.
 
 ```sh
+mkdir -p ~/bin && cd ~/bin
 curl -fsSLO https://github.com/MysterionRise/agentmd-guard/releases/download/v0.3.1/agentmd_guard.py
 curl -fsSLO https://github.com/MysterionRise/agentmd-guard/releases/download/v0.3.1/SHA256SUMS
-grep agentmd_guard.py SHA256SUMS | shasum -a 256 -c     # Linux (coreutils): sha256sum -c; Windows: certutil -hashfile agentmd_guard.py SHA256
-python3 -I agentmd_guard.py scan .
+grep agentmd_guard.py SHA256SUMS | shasum -a 256 -c     # Linux (coreutils): sha256sum -c
+python3 -I ~/bin/agentmd_guard.py scan ~/path/to/repo
+```
+
+`python3` on a stock macOS is 3.9. If `python3 --version` says less than 3.11, run it through
+uv, which fetches a standalone interpreter and installs nothing into the project
+(`uv run --no-project --python 3.12 python -I ~/bin/agentmd_guard.py scan .`), or install a newer
+Python (`brew install python@3.12`, then `python3.12`).
+
+Windows, PowerShell (`py` is the Python launcher that comes with python.org installs):
+
+```powershell
+$v = "v0.3.1"; $base = "https://github.com/MysterionRise/agentmd-guard/releases/download/$v"
+Invoke-WebRequest "$base/agentmd_guard.py" -OutFile agentmd_guard.py
+Invoke-WebRequest "$base/SHA256SUMS" -OutFile SHA256SUMS
+(Get-FileHash agentmd_guard.py -Algorithm SHA256).Hash.ToLower()   # must equal its line in SHA256SUMS
+py -3.12 -I agentmd_guard.py scan .
 ```
 
 `--version` prints the version, the SHA-256 of the file that is running, its path and
@@ -71,6 +89,18 @@ Windows with Python 3.11 and 3.14.
 
 Always run it with `-I` (isolated mode) so a planted `json.py` next to the
 scanned files can never be imported.
+
+**Upgrade.** Download the new release over the old file, at the same path, and check it the
+same way. The hook runs whatever file is at the path it recorded, so it picks the new version up
+on its next event; run `hook --install` again only if the interpreter changed. Read the
+changelog: a release can change a rule's severity, and now and then an allowlist entry needs
+pasting again.
+
+**Remove.** `hook --uninstall` takes the hook entries out of `~/.claude/settings.json`. The
+other files the tool or its instructions create: the backups `~/.claude/settings.json.bak-*`, the
+log `~/.claude/agentmd-guard.log`, the allowlist folder `~/.config/agentmd-guard/`, and the
+Downloads watcher if you saved one (see [Watch ~/Downloads](#watch-downloads)). Then delete the
+script.
 
 ## Use
 
@@ -220,9 +250,19 @@ script's exact path and lists any other entry mentioning `agentmd_guard` for
 you to judge. Under uv the recorded interpreter is the real one behind
 `.venv/bin/python`, so the hook keeps working if `.venv` is deleted.
 
-**Before you install.** Once the hooks are in, a BLOCK in your own settings refuses every
-prompt, and a block-level finding cannot be accepted. `--install` therefore scans your current
-configuration first and shows anything that would block. The usual cause is one of your own
+**Before you install.** Once the hooks are in, a BLOCK refuses every prompt in that folder, and
+this version cannot accept a block-level finding. Three ordinary causes, none of them an attack:
+
+- the repository's own agent file pipes a one-line installer into a shell (1.4% of the agent
+  files in popular repositories, see the [corpus study](#corpus-study));
+- the project sits under Downloads, Desktop or a temp folder and its agent file has any setup
+  note, because a file the web can write to gets no benefit of the doubt (`PROV-DL`);
+- your own settings point the agent at a proxy, a custom certificate bundle, a gateway or a key
+  helper.
+
+So scan the folders you work in first (`scan ~/projects --quiet` ends with one summary line),
+and move a project out of Desktop or Downloads if it blocks only for where it is. `--install`
+scans your current configuration as well and shows anything that would block. The usual cause is one of your own
 hooks: every registered hook is reported, because where a script lives earns it nothing.
 
 - A hook that runs a script or a program is a warn. Read it, then accept it once (see
