@@ -1219,13 +1219,24 @@ def _inline(tokens: list[str]) -> bool:
     return False
 
 
-def _own_entry(bare: str, args: list[str], script: str) -> bool:
-    """This script's own hook entry, exactly as hook --install writes it: <python> -I <script> hook. A longer
-    command that merely contains the script path is an ordinary hook."""
-    tail = f" -I {script} hook"
-    head = bare if args == ["-I", script, "hook"] else bare[:-len(tail)] if not args and bare.endswith(tail) else ""
-    return os.path.isabs(head) and bool(OWN_PYTHON_RE.search(head)) and not re.search(r"[;&|<>$`\n]", head) \
-        and not in_download_dir(head, resolve=False)
+_OUR_PYTHONS: list[str] = []
+
+
+def our_pythons() -> set[str]:
+    """The interpreters this process counts as its own: the one running, its real path, and the one
+    hook --install records. Computed once."""
+    if not _OUR_PYTHONS:
+        _OUR_PYTHONS.extend(os.path.normcase(p) for p in (sys.executable, os.path.realpath(sys.executable),
+                                                           stable_python()) if p)
+    return set(_OUR_PYTHONS)
+
+
+def _own_entry(entry: dict, script: str) -> bool:
+    """This script's own hook entry, exactly as hook --install writes it: the exec form, the installer's keys
+    only, args ["-I", <this script>, "hook"], run by an interpreter this process counts as its own. Anything
+    else that names the script (a shell line, another interpreter, extra keys) is an ordinary hook."""
+    return _own_shape(entry) is not None and entry["args"][1] == script \
+        and os.path.normcase(entry["command"]) in our_pythons()
 
 
 def _project_of(doc: Doc) -> str:
@@ -1285,8 +1296,7 @@ def _check_hooks(hooks: dict, doc: Doc, out: list[Finding], keys: list) -> None:
                 bound = {"matcher": matcher.get("matcher") if matcher is not entry else None, "entry": entry}
                 args = [str(a) for a in entry["args"]] if isinstance(entry.get("args"), list) else []
                 commands = [(k, entry[k]) for k in HOOK_COMMAND_KEYS if isinstance(entry.get(k), str) and entry[k].strip()]
-                if [k for k, _ in commands] == ["command"] \
-                        and _own_entry(commands[0][1].replace('"', "").replace("'", ""), args, script):
+                if _own_entry(entry, script):
                     continue
                 if not commands:  # an http, prompt, agent or MCP-tool hook: say where it goes or what it asks
                     kind, url = entry.get("type", "unknown"), URL_RE.match(str(entry.get("url", "")).lower().translate(URL_STRIP))
@@ -2128,7 +2138,7 @@ def run_hook(event: dict) -> int:
 
 def cmd_hook(args) -> int:
     if getattr(args, "check", False):
-        return hook_check()
+        return hook_check(args.home)
     if args.install or args.uninstall:
         try:
             return hook_install(remove=args.uninstall)
@@ -2181,7 +2191,8 @@ def _own_shape(entry) -> tuple[str, str] | None:
             and args[0] == "-I" and args[2] == "hook"):
         return None
     python, script = entry["command"], args[1]
-    plain = not re.search(r"[;&|<>$`\n]", python + script)
+    plain = not re.search(r"[;&|<>$`\n]", python + script) \
+        and not any(p.startswith(("\\\\", "//")) for p in (python, script))  # never a network share
     ours = os.path.basename(script.replace("\\", "/")).lower() == "agentmd_guard.py"
     return (python, script) if plain and ours and os.path.isabs(python) and OWN_PYTHON_RE.search(python) else None
 
@@ -2249,24 +2260,48 @@ def hook_install(remove: bool) -> int:
             or not all(isinstance(v, list) for v in settings.get("hooks", {}).values()):
         return _abort("unexpected settings layout")  # an event that is not a list is the user's: not ours to drop
     hooks = settings.setdefault("hooks", {})
-    groups = [m for ms in hooks.values() for m in ms if isinstance(m, dict) and isinstance(m.get("hooks"), list)]
     wanted = _own_hooks(python, script)["hooks"]
-    current = [h for ms in wanted.values() for m in ms for h in m["hooks"]]
-    # Removed: on --uninstall every entry naming this script and every entry of the installer's own shape; on
-    # --install the own-shape entries that are not exactly what it writes now (another copy, a moved clone, a
-    # dead interpreter). Nothing else of the user's is touched; an entry that only mentions the name is listed.
-    stale = (lambda h: _mentions(h, script) or _own_shape(h) is not None) if remove \
-        else (lambda h: _own_shape(h) is not None and not any(h == c for c in current))
-    for m in groups:
-        for h in m["hooks"]:
-            if "agentmd_guard" in json.dumps(h) and not stale(h) and not any(h == c for c in current):
-                print(f"left in place (mentions agentmd_guard but is not an entry hook --install writes): "
-                      f"{clean(json.dumps(h))}")
-            elif stale(h) and not remove:
-                print(f"replacing a stale entry (interpreter or script moved): {clean(json.dumps(h))}")
-    ours = [m for m in groups if any(stale(h) for h in m["hooks"])]
-    for m in ours:
-        m["hooks"] = [h for h in m["hooks"] if not stale(h)]
+
+    def why_stale(event: str, group: dict, h) -> str:
+        """Why --install replaces an entry of its own exact shape; "" keeps it. Judged per event and matcher."""
+        if _own_shape(h) is None:
+            return ""
+        want = wanted.get(event)
+        if not want:
+            return f"it sits on {event}, an event this version does not use"
+        if group.get("matcher") != want[0].get("matcher"):
+            return f"its matcher is {group.get('matcher')!r}, not {want[0].get('matcher')!r}"
+        if h == want[0]["hooks"][0]:
+            return ""
+        run, path = _own_shape(h)
+        moved = [what for what, was, now in (("interpreter", run, python), ("script", path, script)) if was != now]
+        return f"its {' and '.join(moved)} differ{'s' if len(moved) == 1 else ''}" if moved \
+            else "its timeout or onFailure differ from this version's"
+
+    # Removed: on --uninstall every entry naming this script and every entry of the installer's own shape,
+    # whatever path it names; on --install the own-shape entries that are not exactly what it writes now for
+    # that event and matcher, and a second copy of one that is. Nothing else of the user's is touched.
+    ours, exact = [], set()
+    for event, ms in hooks.items():
+        for m in ms:
+            if not (isinstance(m, dict) and isinstance(m.get("hooks"), list)):
+                continue
+            kept = []
+            for h in m["hooks"]:
+                why = ("remove" if _mentions(h, script) or _own_shape(h) is not None else "") if remove \
+                    else why_stale(event, m, h)
+                if not remove and not why and _own_shape(h) is not None:
+                    why = "it repeats an entry already there" if event in exact else ""
+                    exact.add(event)
+                if why and not remove:
+                    print(f"replacing an entry of this tool ({why}): {clean(json.dumps(h))}")
+                elif not why and "agentmd_guard" in json.dumps(h) and _own_shape(h) is None:
+                    print(f"left in place (mentions agentmd_guard but is not an entry hook --install writes): "
+                          f"{clean(json.dumps(h))}")
+                (kept if not why else []).append(h)
+            if len(kept) != len(m["hooks"]):
+                m["hooks"] = kept
+                ours.append(m)
     for event in list(hooks):  # drop only the groups and events this removal emptied
         kept = [m for m in hooks[event] if not any(m is o and not o["hooks"] for o in ours)]
         if kept or len(kept) == len(hooks[event]):
@@ -2274,10 +2309,10 @@ def hook_install(remove: bool) -> int:
         else:
             del hooks[event]
     if not remove:
-        groups = [m for ms in hooks.values() for m in ms if isinstance(m, dict) and isinstance(m.get("hooks"), list)]
         for event, matchers in wanted.items():
             existing = hooks.setdefault(event, [])
-            if not any(_mentions(h, script) for m in groups if any(m is e for e in existing) for h in m["hooks"]):
+            if not any(_mentions(h, script) for m in existing if isinstance(m, dict) and isinstance(m.get("hooks"), list)
+                       for h in m["hooks"]):
                 existing.extend(matchers)  # an entry naming this script, the user's own form too, counts as there
     if not hooks:
         del settings["hooks"]
@@ -2338,12 +2373,34 @@ def hook_install(remove: bool) -> int:
     return 0
 
 
-def hook_check() -> int:
-    """Read-only: does the installed hook still start, and is it this copy? Exit 0 when every event is wired once
-    to an interpreter and a script that exist, 1 otherwise; the last line says how to repair or remove it."""
-    settings_path = os.path.join(os.path.expanduser("~"), ".claude", "settings.json")
+def _hash_file(path: str) -> str | None:
+    """SHA-256 of a regular file's first 8 MB, or None: never blocks on a FIFO swapped in, never follows into
+    anything but a regular file."""
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))
+    except OSError:
+        return None
+    try:
+        return hashlib.sha256(os.read(fd, MAX_BYTES * 4)).hexdigest() if stat.S_ISREG(os.fstat(fd).st_mode) else None
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+
+
+def hook_check(home_override: str | None = None) -> int:
+    """Read-only: does the installed hook still start, is it this copy run by this interpreter, and is every
+    event wired the way this version installs it? Exit 0 when all is well, 1 otherwise; the last line says
+    how to repair or remove it."""
+    home = os.path.expanduser("~")
+    settings_path = os.path.join(home, ".claude", "settings.json")
     python, script = stable_python(), os.path.realpath(__file__)
     problems: list[str] = []
+    if os.name != "nt" or home_override:
+        with contextlib.suppress(KeyError):
+            account = home_override or pwd.getpwuid(os.getuid()).pw_dir  # --home: the folder the hook is told to use
+            if os.path.realpath(account) != os.path.realpath(home):
+                problems.append(f"HOME is {home}, your account's home is {account}: this check read the files under HOME")
     text, notes, _ = read_candidate(settings_path, follow=True) if os.path.lexists(settings_path) else ("", [], None)
     try:
         settings = json.loads(text) if text and text.strip() else {}
@@ -2352,15 +2409,16 @@ def hook_check() -> int:
     if text is None or settings is None or not isinstance(settings, dict):
         problems.append(f"{settings_path} cannot be read as JSON" + (f" ({notes[0].reason})" if notes else ""))
         settings = {}
+    if settings.get("disableAllHooks") is True:
+        problems.append("disableAllHooks is true in this file: no hook runs")
     hooks = settings.get("hooks") if isinstance(settings.get("hooks"), dict) else {}
-    with open(script, "rb") as fh:  # the script's own file, never scanned content
-        mine = hashlib.sha256(fh.read()).hexdigest()
+    mine = _hash_file(script)
     found: dict[str, list] = {}
     for event, matchers in hooks.items():
         for m in (matchers if isinstance(matchers, list) else []):
             for h in (m.get("hooks") if isinstance(m, dict) and isinstance(m.get("hooks"), list) else []):
                 if _own_shape(h) is not None:
-                    found.setdefault(str(event), []).append(h)
+                    found.setdefault(str(event), []).append((m.get("matcher"), h))
     for event, template in _own_hooks(python, script)["hooks"].items():
         entries = found.pop(event, [])
         if not entries:
@@ -2368,18 +2426,24 @@ def hook_check() -> int:
             continue
         if len(entries) > 1:
             problems.append(f"{event}: {len(entries)} entries, one is enough")
-        for h in entries:
+        for matcher, h in entries:
             run, path = _own_shape(h)
+            if matcher != template[0].get("matcher"):
+                problems.append(f"{event}: the matcher is {matcher!r}, not {template[0].get('matcher')!r}")
             if not (os.path.isfile(run) and os.access(run, os.X_OK)):
                 problems.append(f"{event}: the interpreter {run} does not exist or cannot run; Claude Code refuses "
                                 "every prompt while it is missing")
+            elif os.path.normcase(run) not in our_pythons():
+                problems.append(f"{event}: runs the interpreter {run}, not the one this check runs on ({python}); "
+                                "if you did not install it with that interpreter, repair it")
             if not os.path.isfile(path):
                 problems.append(f"{event}: the script {path} does not exist")
-            elif os.path.realpath(path) != script:
-                with open(path, "rb") as fh:
-                    other = hashlib.sha256(fh.read(MAX_BYTES * 4)).hexdigest()
-                problems.append(f"{event}: runs another copy, {path}" + ("" if other == mine else ", which differs "
-                                "from this one"))
+            elif path != script and os.path.realpath(path) == script:
+                problems.append(f"{event}: runs this copy through a link, {path}: whoever can change the link can "
+                                "change what runs")
+            elif path != script:
+                problems.append(f"{event}: runs another copy, {path}" + ("" if _hash_file(path) == mine
+                                                                       else ", which differs from this one"))
             if {k: h.get(k) for k in ("timeout", "onFailure")} != {k: template[0]["hooks"][0].get(k)
                                                                    for k in ("timeout", "onFailure")}:
                 problems.append(f"{event}: timeout or onFailure differ from what this version installs")

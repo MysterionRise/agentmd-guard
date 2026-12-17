@@ -246,15 +246,18 @@ merges its built-in hook entries (the same content as
 `hooks/claude-settings.hooks.json`) with the absolute interpreter and script paths filled in, prints a unified diff, asks
 `Apply? [y/N]`, and only then writes a backup
 (`settings.json.bak-<timestamp>`, the original bytes exactly) and the new file atomically. It never removes
-or reorders existing entries, and it refuses, without touching anything, a file it could not
+or reorders an entry that is not its own, and it refuses, without touching anything, a file it could not
 write back unchanged: not valid JSON, an unexpected layout, a number JSON cannot hold. It also
-replaces entries it wrote earlier that no longer match (an interpreter that was upgraded away, a
-clone that moved, a second copy), so running it again repairs the hook. `--uninstall` removes
+replaces entries of its own exact shape that are not what it would write now for that event and
+matcher (an interpreter that was upgraded away, a clone that moved, a second copy, a changed
+matcher, an entry moved to another event), and says why for each, so running it again repairs the
+hook. `--uninstall` removes
 the entries that name this script and every entry of the exact shape `--install` writes,
 whatever path it names, and lists any other entry mentioning `agentmd_guard` for you to judge.
-`hook --check` changes nothing: it says whether each event is wired once, to an interpreter and a
-script that exist, whether that script is this copy, and ends with the repair and remove commands
-(exit 0 when all is well, 1 otherwise). Under uv the recorded interpreter is the real one behind
+`hook --check` changes nothing: it says whether each event is wired once, under the matcher this
+version uses, to an interpreter and a script that exist; whether that is this interpreter and this
+copy, not one reached through a link; whether the settings switch all hooks off; and ends with
+the repair and remove commands (exit 0 when all is well, 1 otherwise). Under uv the recorded interpreter is the real one behind
 `.venv/bin/python`, so the hook keeps working if `.venv` is deleted.
 
 **Before you install.** Once the hooks are in, a BLOCK refuses every prompt in that folder, and

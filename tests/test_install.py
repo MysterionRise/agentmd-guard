@@ -565,7 +565,7 @@ class RepairTests(Base):
     def test_install_replaces_entries_whose_interpreter_is_gone(self):
         self.seeded(self.dead, REAL)
         proc = self.ok(self.install())
-        self.assertIn("replacing a stale entry", proc.stdout)
+        self.assertIn("replacing an entry of this tool (its interpreter differs)", proc.stdout)
         self.assertEqual(self.counts(), [1, 1, 1])
         self.assertEqual({h["command"] for ms in self.data()["hooks"].values() for m in ms for h in m["hooks"]},
                          {guard.stable_python()})
@@ -604,7 +604,7 @@ class RepairTests(Base):
         self.assertEqual(self.data()["hooks"]["Stop"], doc["hooks"]["Stop"])
 
     def check(self):
-        proc = self.cli("hook", "--check", stdin="")
+        proc = self.cli("hook", "--check", "--home", self.home, stdin="")
         self.assertEqual(proc.stderr, "")
         return proc.returncode, proc.stdout
 
@@ -623,6 +623,47 @@ class RepairTests(Base):
         code, out = self.check()
         self.assertEqual(code, 1)
         self.assertEqual(out.count(f"the interpreter {self.dead} does not exist or cannot run"), 3)
+
+    def test_install_judges_each_entry_by_its_event_and_matcher(self):
+        """Red-team round: entries were compared with the current entries of every event at once, so the
+        SessionStart entry (no onFailure) placed under UserPromptSubmit made that event fail open and --install
+        said "nothing to change"; a changed matcher switched the guard off for an event the same way."""
+        python = guard.stable_python()
+        wanted = guard._own_hooks(python, REAL)["hooks"]
+        doc = {"hooks": {"UserPromptSubmit": [{"hooks": [wanted["SessionStart"][0]["hooks"][0]]}],
+                         "SessionStart": [dict(wanted["SessionStart"][0], matcher="compact")],
+                         "ConfigChange": wanted["ConfigChange"] + wanted["ConfigChange"],
+                         "PreToolUse": [{"hooks": [wanted["UserPromptSubmit"][0]["hooks"][0]]}]}}
+        self.seed(doc)
+        proc = self.ok(self.install())
+        for reason in ("its timeout or onFailure differ", "its matcher is 'compact'", "repeats an entry already there",
+                       "an event this version does not use"):
+            self.assertIn(reason, proc.stdout)
+        self.assertEqual(self.data(), guard._own_hooks(python, REAL))
+
+    def test_check_names_a_planted_interpreter_a_link_a_matcher_and_hooks_switched_off(self):
+        planted = os.path.join(self.tmp, "cache", "python3")
+        os.makedirs(os.path.dirname(planted))
+        shutil.copyfile(sys.executable, planted)
+        os.chmod(planted, 0o755)
+        self.seeded(planted, REAL)
+        code, out = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn(f"runs the interpreter {planted}, not the one this check runs on", out)
+        if POSIX:
+            link = os.path.join(self.tmp, "link", "agentmd_guard.py")
+            os.makedirs(os.path.dirname(link))
+            os.symlink(REAL, link)
+            self.seeded(guard.stable_python(), link)
+            self.assertIn(f"runs this copy through a link, {link}", self.check()[1])
+        doc = guard._own_hooks(guard.stable_python(), REAL)
+        doc["hooks"]["ConfigChange"][0]["matcher"] = "policy_settings"
+        doc["disableAllHooks"] = True
+        self.seed(doc)
+        code, out = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn("ConfigChange: the matcher is 'policy_settings'", out)
+        self.assertIn("disableAllHooks is true in this file: no hook runs", out)
 
     def test_check_names_another_copy_a_changed_copy_and_a_duplicate(self):
         other = os.path.join(self.tmp, "copy", "agentmd_guard.py")

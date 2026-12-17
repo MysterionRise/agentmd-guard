@@ -6,11 +6,23 @@ Rule ids are named, never their trigger phrases: see `docs/rules.md` for those.
 
 ## [Unreleased]
 
+### Security
+
+- A hook entry made to look like this tool's own was not reported at all (since 0.3.0). `CFG-HOOK`
+  skips the tool's own entry, and the test for it accepted a shell command line that ends the way
+  the installer's command does (so a line that first runs a script from Downloads had no finding,
+  where it is a block), and the real script run by any interpreter (so an interpreter planted in a
+  cache folder had no finding, where it is a warn). Only the exact entry the installer writes, run
+  by an interpreter the running scanner counts as its own, is skipped now. Found in this release's
+  red-team round.
+
 ### Added
 
-- `hook --check` (#38): read-only. Says whether every event is wired once, to an interpreter and a
-  script that exist, whether the script is this copy, and how the allowlist reads; exit 0 when
-  all is well, 1 otherwise; the last line is the repair and remove command.
+- `hook --check` (#38): read-only. Says whether every event is wired once, under this version's
+  matcher, to an interpreter and a script that exist; whether they are this interpreter and this
+  copy, not one reached through a link; whether the settings switch all hooks off; and how the
+  allowlist reads. Exit 0 when all is well, 1 otherwise; the last line is the repair and remove
+  command.
 - `hook --install` repairs, `hook --uninstall` cleans up (#38). An entry of the exact shape the
   installer writes that no longer matches (a dead interpreter, a moved clone, a second copy) is
   replaced on install and removed on uninstall, whatever path it names, inside the usual diff and
