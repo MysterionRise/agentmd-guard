@@ -88,13 +88,31 @@ class AllowlistTests(unittest.TestCase):
         self.assertEqual(rep.verdict, "WARN")
         self.assertFalse(any(f.accepted for f in rep.findings))
 
+    def run_accept(self, *paths):
+        """guard.main(["accept", ...]) in-process: (exit code, stdout, the one JSON line it offers or None)."""
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            code = guard.main(["accept", *paths])
+        lines = out.getvalue().splitlines()
+        payload = [i for i, ln in enumerate(lines) if ln.startswith("[")]
+        if payload and os.name != "nt" and code == 0:  # the line sits alone inside a quoted here-document
+            i = payload[0]
+            self.assertTrue(lines[i - 1].endswith(f"<<'{guard.HEREDOC_END}'"), lines[i - 1])
+            self.assertEqual(lines[i + 1:], [guard.HEREDOC_END])
+        return code, out.getvalue(), (lines[payload[0]] if payload else None)
+
     def test_accept_line_round_trip(self):
         rep = guard.scan_file(self.settings, {})
         lines = guard.closing_lines(rep, False)
         accept = [ln for ln in lines if ln.startswith("accept: ")]
         self.assertEqual(len(accept), 1, lines)
-        self.assertIn(guard.allowlist_path(), accept[0])
-        entries = json.loads(accept[0][accept[0].index("["):])
+        self.assertTrue(accept[0].startswith("accept: if the 1 flagged entry is yours, run: "), accept[0])
+        self.assertTrue(accept[0].endswith(" accept " + guard._shell_word(rep.path)), accept[0])
+        code, out, payload = self.run_accept(self.settings)
+        self.assertEqual(code, 0)
+        self.assertIn("MCP server registered: srv: /x/srv", out)
+        self.assertFalse(os.path.exists(self.allow_path), "accept writes nothing")
+        entries = json.loads(payload)
         self.assertEqual([(e["rule"], e["level"]) for e in entries], [("CFG-MCP", "warn")])
         self.assertEqual(set(entries[0]), {"path", "rule", "bind", "level", "about", "scanner", "added"})
         self.assertEqual((entries[0]["about"], entries[0]["scanner"]), ("MCP server registered: srv: /x/srv", guard.__version__))
@@ -281,8 +299,56 @@ class AllowlistTests(unittest.TestCase):
             lines = guard.closing_lines(rep, False)
         self.assertLessEqual(real.call_count, 1)
         accept = next(ln for ln in lines if ln.startswith("accept:"))
-        self.assertTrue(accept.endswith(" +4980 more"), accept[-40:])
-        self.assertEqual(len(json.loads(accept[accept.index("["):accept.rindex("]") + 1])), 20)
+        self.assertIn("the 5000 flagged entries are yours", accept)
+
+    def test_accept_merges_into_what_the_allowlist_holds_and_says_how_many(self):
+        two = b'{"mcpServers": {"srv": {"command": "/x/srv"}, "other": {"command": "/x/other"}}}\n'
+        self.write(self.settings, two)
+        first = guard.accept_entries(guard.scan_file(self.settings, {}))[0][:1]
+        mine = {"path": "/elsewhere/x.json", "sha256": "b" * 64, "rule": "CFG-HOOK", "line": 3}
+        self.load([mine] + first)
+        code, out, payload = self.run_accept(self.settings)
+        self.assertEqual(code, 0)
+        self.assertIn("with the 2 entries it holds and 1 new entry:", out)
+        merged = json.loads(payload)
+        self.assertEqual(merged[:2], [mine] + first)  # what was there stays, in its order
+        self.assertEqual([e["about"] for e in merged[2:]], ["MCP server registered: other: /x/other"])
+        self.load(merged)  # the user ran the command: both servers are accepted, nothing more is offered
+        code, out, payload = self.run_accept(self.settings)
+        self.assertEqual((code, payload), (0, None))
+        self.assertTrue(out.rstrip().endswith(": CLEAN, nothing to accept"), out)
+
+    def test_accept_offers_nothing_for_a_block_and_merges_nothing_into_an_unreadable_allowlist(self):
+        block = os.path.join(self.home, "proj", ".mcp.json")
+        self.write(block, b'{"mcpServers": {"s": {"command": "bash"}}}\n')
+        code, out, payload = self.run_accept(block)
+        self.assertEqual((code, payload), (0, None))
+        self.assertIn("BLOCK, which cannot be accepted yet; nothing is offered", out)
+        self.write(self.allow_path, b"not json")
+        code, out, payload = self.run_accept(self.settings)
+        self.assertEqual(code, 1)
+        self.assertIn("cannot be read (not valid JSON), so nothing is merged", out)
+        self.assertNotIn(guard.HEREDOC_END, out)
+
+    def test_nothing_from_a_scanned_file_can_end_the_here_document_or_reach_the_shell(self):
+        """The only things printed outside the JSON line are the allowlist's own folder and path, shell-quoted.
+        A scanned path holding a line break, a quote, a dollar sign or the end marker stays inside one escaped,
+        ASCII JSON line."""
+        names = ["evil\n" + guard.HEREDOC_END + "\n$(id)", "it's \"q\" `x`", "\u0141\u4e2d " + guard.HEREDOC_END]
+        if os.name == "nt":
+            names = ["it's \u0141\u4e2d " + guard.HEREDOC_END]
+        for name in names:
+            with self.subTest(name=name):
+                path = os.path.join(self.home, "proj", name, "settings.json")
+                self.write(path, SETTINGS)
+                code, out, payload = self.run_accept(path)
+                self.assertEqual(code, 0)
+                self.assertTrue(payload.isascii(), payload)
+                self.assertEqual([e["path"] for e in json.loads(payload)], [os.path.realpath(path)])
+                lines = out.splitlines()  # the end marker is a whole line once, as the last line, and nowhere else
+                self.assertEqual(lines.count(guard.HEREDOC_END), 0 if os.name == "nt" else 1)
+                command = next((ln for ln in lines if ln.startswith("mkdir -p ")), "")
+                self.assertNotIn(name.split("\n")[0], command)  # the scanned path never reaches the command
 
     def test_hook_line_and_verdict_line_count_accepted(self):
         two = b'{"mcpServers": {"srv": {"command": "/x/srv"},\n "other": {"command": "/x/other"}}}\n'

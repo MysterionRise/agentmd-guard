@@ -7,7 +7,7 @@ One standard-library file. Scans AGENTS.md / CLAUDE.md style instruction files a
 config files for hidden text, hidden comments, agent-control signatures and poisoned settings;
 says CLEAN, WARN or BLOCK with line numbers. Never executes, never opens the network, never
 spawns a process. Specification: SPEC.md. Usage: scan PATH... [--json] [--quiet] [--all-md];
-state [--json]; hook [--install | --uninstall]; --version.
+state [--json]; accept PATH [PATH ...]; hook [--install | --uninstall]; --version.
 """
 
 import sys
@@ -1571,37 +1571,42 @@ def allowlist_path() -> str:
     return os.path.join(os.path.expanduser("~"), ".config", "agentmd-guard", "allow.json")
 
 
-def load_allowlist() -> Allowlist:
-    """Entries from ~/.config/agentmd-guard/allow.json, trusted only when the file is a regular file the
-    current user owns, nobody else can write, outside every web-writable folder; else one stderr line."""
+def read_allowlist() -> tuple[list | None, str]:
+    """The allowlist's entries as written: trusted only when the file is a regular file the current user owns,
+    nobody else can write, outside every web-writable folder, and a JSON array. ([], "") when there is no file;
+    (None, why) when there is one that cannot be trusted or read."""
     path = allowlist_path()
     try:
         st = os.lstat(path)
     except OSError:
-        return {}
-
-    def ignore(reason: str) -> Allowlist:
-        print(f"agentmd-guard: ignoring {clean(path)}: {reason}", file=sys.stderr)
-        return {}
-
+        return [], ""
     if not stat.S_ISREG(st.st_mode):
-        return ignore("not a regular file")
+        return None, "not a regular file"
     if os.name != "nt":  # Windows has no owner uid or group/other bits in st_mode
         if st.st_uid != os.getuid():
-            return ignore("owned by another user")
+            return None, "owned by another user"
         if st.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
-            return ignore("writable by group or others")
+            return None, "writable by group or others"
     if in_download_dir(path):
-        return ignore("under a web-writable folder")
+        return None, "under a web-writable folder"
     text, notes, _ = read_candidate(path)
     if text is None or notes:  # a trust file is read whole and clean, or not at all (too large, NUL, bad bytes)
-        return ignore(notes[0].reason)
+        return None, notes[0].reason
     try:
         entries = json.loads(text)
     except (ValueError, RecursionError):  # a nested bomb must not reach the hook's catch-all
-        return ignore("not valid JSON")
-    if not isinstance(entries, list):
-        return ignore("not a JSON array")
+        return None, "not valid JSON"
+    return (entries, "") if isinstance(entries, list) else (None, "not a JSON array")
+
+
+def load_allowlist() -> Allowlist:
+    """Entries from ~/.config/agentmd-guard/allow.json (see read_allowlist), each one checked; a file or an
+    entry that cannot be trusted is one line on stderr."""
+    path = allowlist_path()
+    entries, why = read_allowlist()
+    if entries is None:
+        print(f"agentmd-guard: ignoring {clean(path)}: {why}", file=sys.stderr)
+        return {}
     allow: Allowlist = {}
     for i, e in enumerate(entries):
         base = isinstance(e, dict) and isinstance(e.get("path"), str) and isinstance(e.get("rule"), str) \
@@ -1647,7 +1652,7 @@ def apply_allowlist(report: FileReport, allow: Allowlist) -> None:
             f.severity, f.accepted, f.reason = "info", True, f.reason + " (accepted)"
 
 
-def accept_entries(report: FileReport) -> tuple[list[dict], int]:
+def accept_entries(report: FileReport, shown: int = ACCEPT_SHOWN) -> tuple[list[dict], int]:
     """Allowlist entries for the warn-level CFG findings of a WARN config report: the first ACCEPT_SHOWN as
     dicts, and the total. One realpath call, not one per finding (Windows: about a millisecond each)."""
     if report.kind == "skipped" or report.sha256 is None or report.verdict != "WARN":
@@ -1658,7 +1663,7 @@ def accept_entries(report: FileReport) -> tuple[list[dict], int]:
              "about": clean(f.reason + (f" | {f.excerpt}" if f.excerpt else ""))[:160],
              "scanner": __version__, "added": today} if f.bound is not None else
             {"path": real, "sha256": report.sha256, "rule": f.rule, "line": f.line, "scanner": __version__, "added": today}
-            for f in hits[:ACCEPT_SHOWN]], len(hits)
+            for f in hits[:shown]], len(hits)
 
 
 def _detect(path: str, text: str, kind: str, findings: list[Finding], no_prov: bool) -> list[dict]:
@@ -1806,11 +1811,11 @@ def closing_lines(report: FileReport, with_path: bool, refusal: bool = False) ->
                      "or it arrived by download.")
     else:
         lines.append("next: read the flagged lines before starting an agent here.")
-    entries, total = accept_entries(report)
-    if entries:  # the scanner never writes the allowlist; it prints what the user may paste
-        more = f" +{total - ACCEPT_SHOWN} more" if total > ACCEPT_SHOWN else ""
-        lines.append(f"accept: if every entry above is yours, paste into {clean(allowlist_path())}: "
-                     f"{json.dumps(entries, ensure_ascii=True)}{more}")
+    n = sum(1 for f in report.findings if _acceptable(f)) if verdict == "WARN" and report.sha256 else 0
+    if n:  # the scanner never writes the allowlist: accept prints what the user may run
+        command = " ".join([_shell_word(clean(sys.executable)), "-I", _shell_word(clean(os.path.realpath(__file__))),
+                            "accept", _shell_word(clean(report.path))])
+        lines.append(f"accept: if the {n} flagged {'entry is' if n == 1 else 'entries are'} yours, run: {command}")
     return lines
 
 
@@ -1894,6 +1899,57 @@ def cmd_scan(args) -> int:
     except BrokenPipeError:  # the reader went away (| head -1): not an error, and the verdict still stands
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())  # keeps the exit-time flush quiet
     return code
+
+
+HEREDOC_END = "AGENTMD_GUARD_EOF"
+
+
+def cmd_accept(args) -> int:
+    """List what can be accepted in PATH and print one command that writes the merged allowlist. The scanner
+    never writes it: the user reads the list and runs the command. The JSON is one ASCII line inside a quoted
+    here-document, so nothing from a scanned file can reach the shell as code."""
+    allow, no_prov = load_allowlist(), no_prov_env()
+    new: list[dict] = []
+    for p in discover(args.paths, False):
+        report = scan_file(p, allow, no_prov, p in args.paths)
+        entries, _ = accept_entries(report, len(report.findings))
+        hits = [f for f in report.findings if _acceptable(f)]
+        if report.verdict == "BLOCK":
+            print(f"{clean(report.path)}: BLOCK, which cannot be accepted yet; nothing is offered for this file")
+        elif not entries:
+            print(f"{clean(report.path)}: {report.verdict}, nothing to accept")
+        else:
+            print(f"{clean(report.path)}: {len(entries)} finding{'s' if len(entries) > 1 else ''} you can accept")
+            for f in hits:
+                print(f"  L{f.line:<5} {f.rule:<16} {clean(f.reason)}" + (f"  | {clean(f.excerpt)}" if f.excerpt else ""))
+            new += entries
+    if not new:
+        return 0
+    path = allowlist_path()
+    old, why = read_allowlist()
+    if old is None:
+        print(f"\n{clean(path)} cannot be read ({why}), so nothing is merged. Add these entries to its array "
+              f"by hand:\n{json.dumps(new, ensure_ascii=True)}")
+        return 1
+    held = {(o.get("path"), o.get("rule"), o.get("bind")) for o in old if isinstance(o, dict)}
+    merged = old + [e for e in new if (e["path"], e["rule"], e.get("bind")) not in held]
+    payload = json.dumps(merged, ensure_ascii=True)  # one line: JSON escapes every line break
+    added = len(merged) - len(old)
+    if not added:
+        print("\nEvery finding listed above is accepted already.")
+        return 0
+    what = f"{added} new entr{'y' if added == 1 else 'ies'}"
+    if old:
+        what = f"the {len(old)} entr{'y' if len(old) == 1 else 'ies'} it holds and {what}"
+    print(f"\nIf every finding listed above is yours, run this in a terminal. It writes {clean(path)} with {what}:\n")
+    if os.name == "nt":  # no here-documents in cmd or PowerShell 5: the content, and where it goes
+        print(f"(save this line as the whole content of {clean(path)})\n{payload}")
+    else:
+        folder = _shell_word(clean(os.path.dirname(path)))
+        print(f"mkdir -p {folder} && (umask 077 && tee {_shell_word(clean(path))} > /dev/null) <<'{HEREDOC_END}'")
+        print(payload)
+        print(HEREDOC_END)
+    return 0
 
 
 # --- state and hook (SPEC §3.2, §3.3) -----------------------------------------------------
@@ -2298,6 +2354,10 @@ def build_parser() -> Parser:
     state = sub.add_parser("state", help="audit agent configs for damage an earlier session may have left")
     state.add_argument("--json", action="store_true", help="machine-readable output")
     state.set_defaults(func=cmd_state)
+    accept = sub.add_parser("accept", help="list the findings in PATH you can accept and print the command that "
+                                           "adds them to your allowlist (nothing is written)")
+    accept.add_argument("paths", nargs="+", metavar="PATH", help="file, or folder to walk, as for scan")
+    accept.set_defaults(func=cmd_accept)
     hook = sub.add_parser("hook", help="run as a Claude Code hook (reads the event from stdin), or install/uninstall it")
     mode = hook.add_mutually_exclusive_group()
     mode.add_argument("--install", action="store_true", help="add the hook entries to ~/.claude/settings.json (backup, diff, confirm)")

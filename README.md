@@ -108,6 +108,7 @@ script.
 ```sh
 python3 -I agentmd_guard.py scan ~/Downloads             # before starting an agent there
 python3 -I agentmd_guard.py state                        # did an earlier session poison my configs?
+python3 -I agentmd_guard.py accept .claude/settings.json  # list what you can accept and print the command that adds it
 python3 -I agentmd_guard.py hook --install               # Claude Code hooks: warn at start, block the first prompt, keep poisoned settings out of the session
 ```
 
@@ -376,10 +377,12 @@ Your own agent configs can warn forever. A machine with the Codex desktop app
 has two `CFG-MCP` warns in `~/.codex/config.toml` for the MCP servers the app
 itself registers, and the SessionStart hook would repeat them in every project.
 When a WARN in a config file, or a signature warn in an instruction file, is yours,
-the report ends with an `accept:` line holding a JSON array. Paste it into `~/.config/agentmd-guard/allow.json` (create
-the file with mode `0600`; if it exists, add the objects to its array). The next
-scan reports those findings as `info` marked `(accepted)`, the verdict line says
-`N accepted`, and the hook goes quiet.
+the report ends with an `accept:` line naming a command: `accept PATH` lists every finding
+in PATH you can accept, with its text, and prints one command that writes them into
+`~/.config/agentmd-guard/allow.json` together with the entries the file already holds. Read
+the list, then run the command; nothing is written until you do. (On Windows it prints the line
+to save as the file instead.) The next scan reports those findings as `info` marked
+`(accepted)`, the verdict line says `N accepted`, and the hook goes quiet.
 
 What an entry means, and why it is safe to have:
 

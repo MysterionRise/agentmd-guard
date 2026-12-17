@@ -406,7 +406,10 @@ class AllowlistTests(Base):
         folder = "it's a \u0141\u4e2d dir" + (' "q"' if POSIX else "")
         path = self.put(self.home, folder, "my cfg.json", data=WARN_CFG)
         line = next(ln for ln in guard.closing_lines(guard.scan_file(path, {}), False) if ln.startswith("accept: "))
-        payload = line[line.index(": [") + 2:]
+        if POSIX:  # the command the line offers names the file whole
+            self.assertEqual(shlex.split(line.split(" run: ", 1)[1])[-2:], ["accept", path])
+        code, out, _ = self.call(guard.main, ["accept", path])
+        payload = next(ln for ln in out.splitlines() if ln.startswith("["))
         self.assertTrue(payload.isascii(), payload)
         entries = json.loads(payload)
         self.assertEqual([e["path"] for e in entries], [os.path.realpath(path)])

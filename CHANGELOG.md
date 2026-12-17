@@ -8,6 +8,10 @@ Rule ids are named, never their trigger phrases: see `docs/rules.md` for those.
 
 ### Added
 
+- `accept PATH`: lists every finding in PATH you can accept, with its text, and prints one command
+  that writes them into the allowlist together with the entries it already holds. Nothing is
+  written until you run that command. The `accept:` line at the end of a report now names this
+  command instead of carrying a JSON array to paste by hand.
 - A signature warn in an instruction file can be accepted (#60): the `accept:` line offers an
   entry that binds the rule and the text of the flagged line. A project or global agent file
   with an ordinary install note no longer warns at every session start once you have read it.

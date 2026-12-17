@@ -18,6 +18,9 @@ payloads or working bypasses in public issues.
   the one-line-per-event log `~/.claude/agentmd-guard.log` that the `ConfigChange` hook appends to.
 - Output that lets a scanned file hide text from the reader or inject terminal escapes
   (every printed string renders invisible characters as `U+XXXX`).
+- Text from a scanned file reaching the shell as anything but data in the command `accept`
+  prints: the entries are one ASCII JSON line inside a quoted here-document, and only the
+  allowlist's own path is written into the command.
 - A 2 MB input, or a config file with any number of entries, that takes more than the
   suite's performance budget (one second, two for the heaviest shapes) to scan: a planted
   file must not be able to time the hook out.
