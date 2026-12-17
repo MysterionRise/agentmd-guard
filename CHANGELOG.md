@@ -8,6 +8,15 @@ Rule ids are named, never their trigger phrases: see `docs/rules.md` for those.
 
 ### Added
 
+- `hook --check` (#38): read-only. Says whether every event is wired once, to an interpreter and a
+  script that exist, whether the script is this copy, and how the allowlist reads; exit 0 when
+  all is well, 1 otherwise; the last line is the repair and remove command.
+- `hook --install` repairs, `hook --uninstall` cleans up (#38). An entry of the exact shape the
+  installer writes that no longer matches (a dead interpreter, a moved clone, a second copy) is
+  replaced on install and removed on uninstall, whatever path it names, inside the usual diff and
+  confirmation. Before, a dead interpreter got "nothing to change", a second copy added a second
+  set of entries, and uninstall from a moved clone changed nothing while every prompt was refused.
+  Entries of any other shape are never touched.
 - `accept PATH`: lists every finding in PATH you can accept, with its text, and prints one command
   that writes them into the allowlist together with the entries it already holds. Nothing is
   written until you run that command. The `accept:` line at the end of a report now names this

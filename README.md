@@ -247,9 +247,14 @@ merges its built-in hook entries (the same content as
 `Apply? [y/N]`, and only then writes a backup
 (`settings.json.bak-<timestamp>`, the original bytes exactly) and the new file atomically. It never removes
 or reorders existing entries, and it refuses, without touching anything, a file it could not
-write back unchanged: not valid JSON, an unexpected layout, a number JSON cannot hold. `--uninstall` removes only entries that name this
-script's exact path and lists any other entry mentioning `agentmd_guard` for
-you to judge. Under uv the recorded interpreter is the real one behind
+write back unchanged: not valid JSON, an unexpected layout, a number JSON cannot hold. It also
+replaces entries it wrote earlier that no longer match (an interpreter that was upgraded away, a
+clone that moved, a second copy), so running it again repairs the hook. `--uninstall` removes
+the entries that name this script and every entry of the exact shape `--install` writes,
+whatever path it names, and lists any other entry mentioning `agentmd_guard` for you to judge.
+`hook --check` changes nothing: it says whether each event is wired once, to an interpreter and a
+script that exist, whether that script is this copy, and ends with the repair and remove commands
+(exit 0 when all is well, 1 otherwise). Under uv the recorded interpreter is the real one behind
 `.venv/bin/python`, so the hook keeps working if `.venv` is deleted.
 
 **Before you install.** Once the hooks are in, a BLOCK refuses every prompt in that folder, and
@@ -338,18 +343,20 @@ disk is already changed). None of them un-reads the file. Do not start agents in
 **If every prompt is blocked.** The hook entries record an absolute interpreter
 path. When that interpreter disappears (a Homebrew upgrade, a deleted `.venv`),
 `onFailure: "block"` refuses every prompt and the crash message never appears,
-because nothing starts. The same silent symptom comes from an instruction or
+because nothing starts. `hook --check`, run with any Python 3.11 or newer, says whether that is
+the cause. The same silent symptom comes from an instruction or
 config file in the folder or one of its parents that takes the hook past Claude
 Code's 5 s timeout; the suite budgets every input shape known so far, so if you
 meet one, look at those files and please report the shape. Run `hook
 --uninstall` with any Python 3.11 or newer:
 
 ```sh
-python3 -I /path/to/agentmd_guard.py hook --uninstall
+python3 -I /path/to/agentmd_guard.py hook --uninstall    # or --install, which replaces the stale entries
 ```
 
-or restore `~/.claude/settings.json` from the newest `settings.json.bak-*` next
-to it. Then install again with an interpreter that will stay put.
+`--uninstall` removes the old entries even when the script has moved since, or restore
+`~/.claude/settings.json` from the newest `settings.json.bak-*` next to it. Then install again
+with an interpreter that will stay put.
 
 ## Reading a WARN
 

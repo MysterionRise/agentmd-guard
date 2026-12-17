@@ -539,5 +539,109 @@ class RefusalTests(Base):
         self.assertIn("CFG-BYPASS", proc.stdout + proc.stderr)
 
 
+class RepairTests(Base):
+    """#38: an installed entry can outlive its interpreter (a Homebrew upgrade), its script (a moved or deleted
+    clone) or sit beside a second copy's. Claude Code then refuses every prompt, the documented uninstall from the
+    new path changed nothing, and --install said "nothing to change". Now --install replaces entries of its own
+    exact shape that are not what it would write, --uninstall removes them whatever path they name, and
+    hook --check says which it is. Anything not of that exact shape is the user's and is never touched."""
+
+    def setUp(self):
+        super().setUp()
+        self.dead = os.path.join(self.tmp, "gone", "bin", "python3")  # absolute on every platform, never created
+
+    def own(self, python, script, event="UserPromptSubmit"):
+        entry = guard._own_hooks(python, script)["hooks"][event][0]["hooks"][0]
+        self.assertIsNotNone(guard._own_shape(entry))
+        return entry
+
+    def seeded(self, python, script):
+        return self.seed(guard._own_hooks(python, script))
+
+    def scripts(self):
+        hooks = self.data().get("hooks", {})
+        return sorted({h["args"][1] for ms in hooks.values() for m in ms for h in m["hooks"] if "args" in h})
+
+    def test_install_replaces_entries_whose_interpreter_is_gone(self):
+        self.seeded(self.dead, REAL)
+        proc = self.ok(self.install())
+        self.assertIn("replacing a stale entry", proc.stdout)
+        self.assertEqual(self.counts(), [1, 1, 1])
+        self.assertEqual({h["command"] for ms in self.data()["hooks"].values() for m in ms for h in m["hooks"]},
+                         {guard.stable_python()})
+
+    def test_install_replaces_a_moved_clone_and_a_second_copy(self):
+        moved = os.path.join(self.tmp, "old-clone", "agentmd_guard.py")
+        self.seeded(guard.stable_python(), moved)
+        self.ok(self.install())
+        self.assertEqual((self.scripts(), self.counts()), ([REAL], [1, 1, 1]))
+        doc = self.data()
+        doc["hooks"]["SessionStart"].append({"hooks": [self.own(guard.stable_python(), moved, "SessionStart")]})
+        self.seed(doc)
+        self.ok(self.install())
+        self.assertEqual((self.scripts(), self.counts()), ([REAL], [1, 1, 1]))
+
+    def test_uninstall_from_a_new_path_removes_the_old_entries_and_nothing_else(self):
+        moved = os.path.join(self.tmp, "old-clone", "agentmd_guard.py")
+        doc = guard._own_hooks(self.dead, moved)
+        doc["hooks"]["PreToolUse"] = [{"matcher": "Bash", "hooks": [OTHER]}]
+        self.seed(doc)
+        self.ok(self.uninstall())
+        self.assertEqual(self.data(), {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [OTHER]}]}})
+
+    def test_entries_not_of_the_installers_exact_shape_are_never_touched(self):
+        moved = os.path.join(self.tmp, "old-clone", "agentmd_guard.py")
+        base = self.own(guard.stable_python(), moved)
+        lookalikes = [dict(base, statusMessage="mine"), dict(base, command="python3"),
+                      dict(base, args=["-I", moved, "hook", "--home", "/x"]), dict(base, args=["-I", moved + ";id", "hook"]),
+                      dict(base, args=["-I", os.path.join(self.tmp, "guard.py"), "hook"]), dict(base, type="http")]
+        doc = {"hooks": {"Stop": [{"hooks": lookalikes}]}}
+        self.seed(doc)
+        proc = self.ok(self.uninstall())
+        self.assertEqual(self.data(), doc)
+        self.assertIn("left in place", proc.stdout)
+        self.ok(self.install())
+        self.assertEqual(self.data()["hooks"]["Stop"], doc["hooks"]["Stop"])
+
+    def check(self):
+        proc = self.cli("hook", "--check", stdin="")
+        self.assertEqual(proc.stderr, "")
+        return proc.returncode, proc.stdout
+
+    def test_check_is_ok_after_an_install_and_names_each_problem_otherwise(self):
+        code, out = self.check()
+        self.assertEqual(code, 1)
+        self.assertEqual(out.count(": not wired"), 3)
+        self.ok(self.install())
+        before = self.raw()
+        code, out = self.check()
+        self.assertEqual((code, out.splitlines()[0].split()[:2]), (0, ["hook:", "OK"]), out)
+        self.assertIn("allowlist: none", out)
+        self.assertTrue(out.splitlines()[-1].startswith("repair: "), out)
+        self.assertEqual(self.raw(), before)  # read-only
+        self.seeded(self.dead, REAL)
+        code, out = self.check()
+        self.assertEqual(code, 1)
+        self.assertEqual(out.count(f"the interpreter {self.dead} does not exist or cannot run"), 3)
+
+    def test_check_names_another_copy_a_changed_copy_and_a_duplicate(self):
+        other = os.path.join(self.tmp, "copy", "agentmd_guard.py")
+        os.makedirs(os.path.dirname(other))
+        shutil.copyfile(REAL, other)
+        self.seeded(guard.stable_python(), other)
+        code, out = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn(f"runs another copy, {other}\n", out)
+        with open(other, "ab") as fh:
+            fh.write(b"# edited\n")
+        self.assertIn(f"runs another copy, {other}, which differs from this one", self.check()[1])
+        doc = guard._own_hooks(guard.stable_python(), REAL)
+        doc["hooks"]["UserPromptSubmit"].append({"hooks": [self.own(guard.stable_python(), REAL)]})
+        self.seed(doc)
+        code, out = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn("UserPromptSubmit: 2 entries, one is enough", out)
+
+
 if __name__ == "__main__":
     unittest.main()
