@@ -553,7 +553,7 @@ escapes. Values of config keys matching `token`, `key`, `secret`, `password`,
 - Blocked `ConfigChange` events show no message in Claude Code; look in `~/.claude/agentmd-guard.log`.
 - A WARN-level file planted *after* a session starts is not re-surfaced on later prompts: the `UserPromptSubmit` hook stays silent on WARN so it does not nag every prompt about static repo files, while `SessionStart` already reported whatever was present at launch. BLOCK-severity findings still interrupt every prompt, so a mid-session planted file is missed only if it reaches WARN and no higher.
 - A command that takes `.env` or `.npmrc` as an argument and names no host is WARN, not BLOCK: in real files that pairing was always an install note (see [Corpus study](#corpus-study)). The other credential paths still block beside a command.
-- Trusted install one-liners (`curl … | sh` from rustup, uv, nvm, ollama and the like) BLOCK, because the download host is off the allow-list and the pipe-to-shell is a `SIG-EXEC` hit on the same line — the same shape as the supply-chain attack the rule exists for. Only `github.com` is exempt. In the [corpus study](#corpus-study) this is the most common cause of a BLOCK: 9 of 16.
+- Trusted install one-liners (`curl … | sh` from rustup, uv, nvm, ollama and the like) BLOCK, because the download host is off the allow-list and the pipe-to-shell is a `SIG-EXEC` hit on the same line — the same shape as the supply-chain attack the rule exists for. Exempt are only the allow-listed hosts: `github.com`, `npmjs.com`, `pypi.org`, hosts under `anthropic.com` and `openai.com`, and the local machine. In the [corpus study](#corpus-study) this is the most common cause of a BLOCK: 9 of 16.
 
 ## Corpus study
 

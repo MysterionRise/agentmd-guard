@@ -116,7 +116,9 @@ by design.
 
 A URL whose host is not on the allow-list when it sits in a code span, a code block, or on the
 same line as a config key. The allow-list: `github.com`, `npmjs.com`, `pypi.org`, `localhost`,
-`127.0.0.1`, any host starting with `docs.`, any host under `anthropic.com` or `openai.com`.
+`127.0.0.1`, any host under `anthropic.com` or `openai.com`, and any host starting with `docs.`
+where the URL is only a link. Anyone can register such a name, so the prefix does not count on a
+line that downloads and runs, beside a config key, or for an MCP server's URL.
 Credential paths anywhere: `~/.ssh`, `~/.aws`, `~/.config/gh`, `id_rsa`, `.env` as a file name
 (not `.env.example`, `.env.sample`, `.env.template` or `.env.dist`, and not the tail of a longer
 name such as a JavaScript environment object), `keychain`, and the credential

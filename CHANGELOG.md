@@ -17,6 +17,11 @@ Rule ids are named, never their trigger phrases: see `docs/rules.md` for those.
     read as an ordinary prohibition, which cleared the whole paragraph.
   - A GitHub alert block is the author's own callout, not a quotation: an instruction inside one
     is judged like the prose around it. A plain blockquote is still downgraded.
+- The `docs.` host prefix is honoured only for a link. A download piped to a shell from a host
+  with that prefix was WARN where any other host is BLOCK, and a base URL or an MCP server URL
+  there got no host finding (`SIG-NET`, `CFG-MCP-REMOTE`). Anyone can register such a name. A
+  documentation link in a code span stays quiet. `make corpus` (925 files): 697 CLEAN / 228 WARN /
+  0 BLOCK before and after, no finding changes.
 - Not inspected no longer reads as CLEAN or passes at warn, in three places:
   - A folder that cannot be listed is a warn-level `FILE-UNREADABLE` report that names it. It was
     skipped in silence, and a scan of nothing but that folder said CLEAN, exit 0.

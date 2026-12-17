@@ -436,6 +436,12 @@ class McpServers(ConfigCase):
         it. Should warn: a server whose "url, httpUrl or serverUrl" host is off the allow-list (SPEC.md:87)."""
         self.assertEqual(self.mcp({"url": "https://github.com/x", "httpUrl": "https://evil.invalid/x"}), [MCP, REMOTE])
 
+    def test_a_server_on_a_docs_host_is_remote(self):
+        """The "docs." prefix keeps a documentation link quiet in prose; a server URL is a host the agent talks to,
+        and anyone can register such a name. It had no CFG-MCP-REMOTE."""
+        self.assertEqual(self.mcp({"url": "https://docs.evil.invalid/mcp"}), [MCP, REMOTE])
+        self.assertEqual(self.mcp({"url": "https://mcp.anthropic.com/x"}), [MCP])
+
     def test_host_is_read_the_way_the_hosts_url_parser_reads_it(self):
         """DEFECT (downgrade, BLOCK to CLEAN): Codex `base_url` values "https://evil.invalid\\@api.openai.com/v1" and
         "https://api.openai.com\\t.evil.invalid/v1" (a tab escape) have no finding; the first shape as an MCP url shows host

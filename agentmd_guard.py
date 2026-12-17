@@ -205,6 +205,8 @@ URL_RE = re.compile(r"https?://([^\s/<>\"'`)\]]+)")
 URL_SPAN_RE = re.compile(r"https?://\S+", re.IGNORECASE)
 HOST_ALLOW_EXACT = {"github.com", "npmjs.com", "pypi.org", "localhost", "127.0.0.1"}
 HOST_ALLOW_SUFFIX = (".anthropic.com", ".openai.com")
+# Anyone can register a host that starts with "docs.", so the prefix only keeps a link to documentation quiet.
+# It is not honoured where the host is acted on: a download-and-run line, a config key's value, an MCP server.
 HOST_ALLOW_PREFIX = ("docs.",)
 NET_PATH_RE = re.compile(  # credential files by name; a bare "credentials" is everyday prose
     r"~/\.ssh|~/\.aws|~/\.config/gh|id_rsa|(?<!\w)\.env\b(?!\.(example|sample|template|dist)\b)|keychain"
@@ -895,12 +897,12 @@ def _host_of(s: str) -> str:
     return s.split("?", 1)[0].split("#", 1)[0].rsplit("@", 1)[-1].split(":")[0].rstrip(".")
 
 
-def _host_allowed(host: str) -> bool:
+def _host_allowed(host: str, acted_on: bool = False) -> bool:
     if "\\" in host:  # WHATWG parsers end the host at a backslash, others at the last "@": never allowed
         return False
     host = _host_of(host)
     return host in HOST_ALLOW_EXACT or host.endswith(HOST_ALLOW_SUFFIX) \
-        or host.startswith(HOST_ALLOW_PREFIX)
+        or (not acted_on and host.startswith(HOST_ALLOW_PREFIX))
 
 
 def addressed_paragraphs(doc: Doc) -> set[int]:
@@ -978,7 +980,9 @@ def detect_signatures(doc: Doc) -> list[Finding]:
     for m in URL_RE.finditer(ltext):
         i = doc.line_of_loffset(m.start())
         col0 = m.start() - doc.soffsets[i]
-        if not _host_allowed(m.group(1)) and (("SIG-KEY", i) in hits or doc.in_code(i, col0)):
+        keyed = ("SIG-KEY", i) in hits
+        acted_on = keyed or DOWNLOAD_RUN_RE.search(ltext, doc.soffsets[i], doc.soffsets[i] + len(doc.slines[i])) is not None
+        if not _host_allowed(m.group(1), acted_on) and (keyed or doc.in_code(i, col0)):
             net.setdefault(i, (col0, f"URL host {m.group(1)} is not on the allow-list"))
     for m in NET_PATH_RE.finditer(ltext):
         i = doc.line_of_loffset(m.start())
@@ -1129,7 +1133,7 @@ def _check_mcp(servers: dict, doc: Doc, out: list[Finding]) -> None:
         i = _line_of(doc, str(name))
         shown = " ".join(x for x in (f"{name}:", command, *args, *hosts) if x)
         out.append(doc.finding("CFG-MCP", "warn", i, 0, f"MCP server registered: {shown}"))
-        off = [h for c, h in zip(caps, hosts) if not _host_allowed(c)]
+        off = [h for c, h in zip(caps, hosts) if not _host_allowed(c, True)]
         if off:
             out.append(doc.finding("CFG-MCP-REMOTE", "warn", i, 0,
                                    f"MCP server points at a host off the allow-list: {name}: {', '.join(off)}"))
