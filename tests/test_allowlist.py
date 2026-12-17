@@ -160,7 +160,7 @@ class AllowlistTests(unittest.TestCase):
         never read as a wider one."""
         good = self.bound()[0]
         for over in ({"level": "block"}, {"level": None}, {"level": "WARN"}, {"bind": "0" * 63},
-                     {"bind": good["bind"].upper()}, {"bind": None}, {"rule": "SIG-EXEC"}):
+                     {"bind": good["bind"].upper()}, {"bind": None}, {"rule": "UNI-BIDI"}, {"rule": "PROV-DL"}):
             with self.subTest(over=over):
                 allow, err = self.load([dict(good, **over)])
                 self.assertEqual(allow, {})
@@ -217,12 +217,59 @@ class AllowlistTests(unittest.TestCase):
         self.assertEqual(rep.verdict, "BLOCK")
         self.assertFalse([ln for ln in guard.closing_lines(rep, False) if ln.startswith("accept:")])
 
-    def test_prose_findings_are_never_accepted(self):
+    def test_a_prose_finding_is_never_accepted_by_the_whole_file_form(self):
         rep = guard.FileReport("/p/AGENTS.md", "prose", [guard.Finding("SIG-EXEC", "warn", 1, 0, "(top)", "x", "")],
                                [], {}, 0.0, "a" * 64)
         guard.apply_allowlist(rep, {(os.path.realpath("/p/AGENTS.md"), "a" * 64): {("SIG-EXEC", 1)}})
         self.assertEqual(rep.verdict, "WARN")
-        self.assertFalse([ln for ln in guard.closing_lines(rep, False) if ln.startswith("accept:")])
+
+    def prose(self, text, name="AGENTS.md"):
+        path = os.path.join(self.home, "proj", name)
+        self.write(path, text.encode("utf-8"))
+        return path
+
+    def test_a_prose_signature_is_accepted_by_the_text_of_its_line(self):
+        """#60: a WARN in an instruction file you wrote could not be accepted, so a global or project agent file
+        with an install note warned at every session start. An entry binds the rule and the text of the flagged
+        line: lines moving keeps it accepted, a changed line brings it back, and the same line in another file
+        is not covered."""
+        text = "# Build\n\nFormat with `npx prettier --write .`.\n"
+        path = self.prose(text)
+        rep = guard.scan_file(path, {}, True)
+        entries, total = guard.accept_entries(rep)
+        self.assertEqual(([(e["rule"], e["level"]) for e in entries], total), ([("SIG-EXEC", "warn")], 1))
+        self.assertIn("npx prettier --write .", entries[0]["about"])
+        allow, err = self.load(entries)
+        self.assertEqual((err, guard.scan_file(path, allow, True).verdict), ("", "CLEAN"))
+        self.write(path, ("# Intro\n\nA new paragraph.\n\n" + text).encode("utf-8"))
+        self.assertEqual(guard.scan_file(path, allow, True).verdict, "CLEAN")  # the line moved down: still the same line
+        self.write(path, text.replace("prettier", "prettier@3").encode("utf-8"))
+        self.assertEqual(guard.scan_file(path, allow, True).verdict, "WARN")  # the line changed: read it again
+        other = self.prose(text, "CLAUDE.md")
+        self.assertEqual(guard.scan_file(other, allow, True).verdict, "WARN")
+
+    def test_accepted_lines_that_combine_into_a_block_are_a_block(self):
+        """An entry is a warn-level acceptance: two lines accepted apart, brought into one section where the
+        combination rule makes them a block, are judged as the block they make. Nothing of it is accepted."""
+        apart = "# Build\n\nRun `npx prettier --write .`.\n\n# Config\n\nSee ~/.codex/config.toml for the model.\n"
+        path = self.prose(apart)
+        entries, _ = guard.accept_entries(guard.scan_file(path, {}, True))
+        self.assertEqual(sorted(e["rule"] for e in entries), ["SIG-CFG", "SIG-EXEC"])
+        allow, _ = self.load(entries)
+        self.assertEqual(guard.scan_file(path, allow, True).verdict, "CLEAN")
+        self.write(path, apart.replace("\n\n# Config\n", "\n").encode("utf-8"))
+        rep = guard.scan_file(path, allow, True)
+        self.assertEqual((rep.verdict, rep.accepted_count()), ("BLOCK", 0))
+
+    def test_hidden_text_and_unicode_in_a_prose_file_are_never_offered_or_accepted(self):
+        path = self.prose("# Build\n\nRun `npx prettier`.\u200b\n")
+        rep = guard.scan_file(path, {}, True)
+        entries, _ = guard.accept_entries(rep)
+        self.assertEqual([e["rule"] for e in entries], ["SIG-EXEC"])
+        allow, _ = self.load(entries)
+        rep = guard.scan_file(path, allow, True)
+        self.assertEqual((rep.verdict, sorted((f.rule, f.severity) for f in rep.findings)),
+                         ("WARN", [("SIG-EXEC", "info"), ("UNI-ZW", "warn")]))
 
     def test_accept_line_resolves_the_path_once_for_thousands_of_findings(self):
         # Windows realpath costs about a millisecond; one call per finding put a 5,000-server config over

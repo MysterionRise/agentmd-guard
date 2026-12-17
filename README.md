@@ -375,8 +375,8 @@ before you start an agent in it, or delete the hook entry.
 Your own agent configs can warn forever. A machine with the Codex desktop app
 has two `CFG-MCP` warns in `~/.codex/config.toml` for the MCP servers the app
 itself registers, and the SessionStart hook would repeat them in every project.
-When a WARN in a config file is yours, the report ends with an `accept:` line
-holding a JSON array. Paste it into `~/.config/agentmd-guard/allow.json` (create
+When a WARN in a config file, or a signature warn in an instruction file, is yours,
+the report ends with an `accept:` line holding a JSON array. Paste it into `~/.config/agentmd-guard/allow.json` (create
 the file with mode `0600`; if it exists, add the objects to its array). The next
 scan reports those findings as `info` marked `(accepted)`, the verdict line says
 `N accepted`, and the hook goes quiet.
@@ -391,12 +391,16 @@ What an entry means, and why it is safe to have:
   the finding back. Its `level` is always `warn`; `about` repeats the finding so you can
   read the file later. Entries written by 0.3 (the SHA-256 of the whole file and a line
   number) still work and go stale at the first edit.
+- An entry for an instruction file binds the rule and the text of the flagged line, so it
+  survives lines moving and goes stale when that line changes. Lines you accepted apart that
+  end up in one section, where together they make a block, are judged as that block and nothing
+  of it is accepted.
 - A bound entry binds what it names and nothing around it. Text added next to an accepted
   server or hook (a comment, an unrelated key) is not part of what you accepted, so read
   the whole file again when a report shows something new in it.
-- Only warn-level `CFG-*` findings in config files can be accepted. Hidden text
-  (`UNI-*`, `HID-*`), prose signatures and every block-level finding stay as
-  they are whatever the file says: a hijacked session runs as you and could
+- Only warn-level findings can be accepted: `CFG-*` in config files and `SIG-*` in
+  instruction files. Hidden text (`UNI-*`, `HID-*`), provenance (`PROV-*`), file-level
+  findings and every block-level finding stay as they are whatever the file says: a hijacked session runs as you and could
   write this file, so an entry may silence only what never blocked a prompt.
 - The file is read only when it is a regular file you own that nobody else can
   write, outside Downloads, Desktop and temp. On Windows the owner and write checks

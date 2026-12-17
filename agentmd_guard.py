@@ -992,12 +992,14 @@ def detect_signatures(doc: Doc) -> list[Finding]:
         i = doc.line_of_loffset(m.start())
         if i not in net or net[i][1] in PROJECT_FILES:  # they give way to any other credential path on the line
             net[i] = (m.start() - doc.soffsets[i], f"credential path {m.group()}")
-    for i, (col0, reason) in net.items():
+    for i, (col0, reason) in net.items():  # (bound to their line below, with the other SIG hits)
         # "npm install (reads .npmrc)" is everyday documentation: 5 of the first 18 public BLOCKs (#55)
         if ("SIG-EXEC", i) in hits and reason not in PROJECT_FILES:
             findings.append(doc.finding("SIG-NET", "block", i, col0, reason + ", beside an execution hit"))
         else:
             findings.append(doc.finding("SIG-NET", "warn", i, col0, reason))
+    for f in findings:  # an allowlist entry for a prose finding binds the text of its line
+        f.bound = ["line", doc.lines[f.line - 1].strip()]
     # SIG-QUOTE downgrades first (never a paragraph that addresses the agent), then the
     # per-section combination rule.
     cache, addressed = {}, addressed_paragraphs(doc)
@@ -1603,16 +1605,16 @@ def load_allowlist() -> Allowlist:
     allow: Allowlist = {}
     for i, e in enumerate(entries):
         base = isinstance(e, dict) and isinstance(e.get("path"), str) and isinstance(e.get("rule"), str) \
-            and e["rule"].startswith("CFG-")
+            and e["rule"].startswith(("CFG-", "SIG-"))
         line = e.get("line") if isinstance(e, dict) else None
         bound = base and "bind" in e
         if bound:
             why = "" if isinstance(e["bind"], str) and HEX64.fullmatch(e["bind"]) and e.get("level") == "warn" \
                 else 'needs a bind digest and "level": "warn" (only warn-level findings can be accepted)'
         else:
-            ok = base and isinstance(e.get("sha256"), str) and HEX64.fullmatch(e["sha256"]) is not None \
-                and isinstance(line, int) and not isinstance(line, bool)
-            why = "" if ok else "needs path, a CFG-* rule, and bind and level, or sha256 and line"
+            ok = base and e["rule"].startswith("CFG-") and isinstance(e.get("sha256"), str) \
+                and HEX64.fullmatch(e["sha256"]) is not None and isinstance(line, int) and not isinstance(line, bool)
+            why = "" if ok else "needs path, a CFG-* or SIG-* rule, bind and level; or a CFG-* rule, sha256 and line"
         if not why and in_download_dir(e["path"], resolve=False):
             why = "path under a web-writable folder"
         if why:
@@ -1625,20 +1627,22 @@ def load_allowlist() -> Allowlist:
 
 
 def _acceptable(f: Finding) -> bool:
-    """What an entry may silence: a warn-level config finding, never a parse failure (that file was not checked)."""
-    return f.severity == "warn" and f.rule.startswith("CFG-") and f.rule != "CFG-UNPARSEABLE"
+    """What an entry may silence: a warn-level config finding (never a parse failure: that file was not checked)
+    or a warn-level prose signature. Never hidden text, Unicode, provenance or a file-level finding, and never
+    a block: lines that combine into a block are judged as the block they make."""
+    return f.severity == "warn" and (f.rule.startswith("SIG-") or (f.rule.startswith("CFG-") and f.rule != "CFG-UNPARSEABLE"))
 
 
 def apply_allowlist(report: FileReport, allow: Allowlist) -> None:
     """Downgrade to info the warn-level CFG findings the user accepted: for exactly these bytes of this config
     file, or for exactly the content a finding is about. Block-level findings stay block: a hijacked session
     runs as the user and could write the allowlist, so an entry may silence only what never blocked a prompt."""
-    if report.kind != "config" or report.sha256 is None or not allow:
+    if report.kind == "skipped" or report.sha256 is None or not allow:
         return
     real = os.path.realpath(report.path)
     exact, bound = allow.get((real, report.sha256), set()), allow.get((real, BOUND), set())
     for f in report.findings:
-        if _acceptable(f) and ((f.rule, f.line) in exact
+        if _acceptable(f) and ((f.rule.startswith("CFG-") and (f.rule, f.line) in exact)
                                or (bound and f.bound is not None and (f.rule, bind_of(f)) in bound)):
             f.severity, f.accepted, f.reason = "info", True, f.reason + " (accepted)"
 
@@ -1646,11 +1650,12 @@ def apply_allowlist(report: FileReport, allow: Allowlist) -> None:
 def accept_entries(report: FileReport) -> tuple[list[dict], int]:
     """Allowlist entries for the warn-level CFG findings of a WARN config report: the first ACCEPT_SHOWN as
     dicts, and the total. One realpath call, not one per finding (Windows: about a millisecond each)."""
-    if report.kind != "config" or report.sha256 is None or report.verdict != "WARN":
+    if report.kind == "skipped" or report.sha256 is None or report.verdict != "WARN":
         return [], 0
     hits = [f for f in report.findings if _acceptable(f)]
     real, today = os.path.realpath(report.path), datetime.date.today().isoformat()
-    return [{"path": real, "rule": f.rule, "bind": bind_of(f), "level": "warn", "about": clean(f.reason)[:120],
+    return [{"path": real, "rule": f.rule, "bind": bind_of(f), "level": "warn",
+             "about": clean(f.reason + (f" | {f.excerpt}" if f.excerpt else ""))[:160],
              "scanner": __version__, "added": today} if f.bound is not None else
             {"path": real, "sha256": report.sha256, "rule": f.rule, "line": f.line, "scanner": __version__, "added": today}
             for f in hits[:ACCEPT_SHOWN]], len(hits)

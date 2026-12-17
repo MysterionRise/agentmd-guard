@@ -8,6 +8,11 @@ Rule ids are named, never their trigger phrases: see `docs/rules.md` for those.
 
 ### Added
 
+- A signature warn in an instruction file can be accepted (#60): the `accept:` line offers an
+  entry that binds the rule and the text of the flagged line. A project or global agent file
+  with an ordinary install note no longer warns at every session start once you have read it.
+  Hidden text, Unicode, provenance and file-level findings are never offered, and lines that
+  combine into a block stay a block.
 - An accepted config finding is bound to what it is about, not to the whole file. The `accept:`
   line now offers entries with a `bind` digest: the SHA-256 of the key path and value of the
   server, hook entry (with its event and matcher) or setting the finding names, `level: "warn"`
