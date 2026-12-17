@@ -25,8 +25,10 @@ payloads or working bypasses in public issues.
   `UserPromptSubmit`.
 - An allowlist entry that quiets more than it was written for. The allowlist
   (`~/.config/agentmd-guard/allow.json`) is trusted only as a regular file you own that nobody
-  else can write, outside every web-writable folder; an entry applies to one config file with
-  exactly the recorded SHA-256, one rule and one line, and only to a warn-level `CFG-*` finding.
+  else can write, outside every web-writable folder; an entry applies to one config file and one
+  rule, either for exactly the recorded SHA-256 of the file and one line, or for exactly the
+  recorded digest of the key path and value its finding is about, and only to a warn-level
+  `CFG-*` finding.
   Anything that makes an entry silence a block-level finding, a different file or changed
   content, or that gets a file failing those conditions read, is in scope. An earlier agent
   session writing the allowlist itself is the stated limit of the design, not a bypass: that is

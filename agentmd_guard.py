@@ -367,6 +367,9 @@ class Finding:
     excerpt: str
     decoded: str | None = None
     accepted: bool = False  # downgraded to info by the user's allowlist (SPEC §2)
+    # What an allowlist entry binds for a config finding: [key path, value] of the server, hook entry or setting
+    # the finding is about. Hashed only when an entry could match it; never printed.
+    bound: list | None = dataclasses.field(default=None, repr=False, compare=False)
 
     def as_json(self) -> dict:
         return {"rule": self.rule, "severity": self.severity, "line": self.line, "col": self.col,
@@ -1133,10 +1136,11 @@ def repo_root(start: str) -> str:
     return d
 
 
-def _check_mcp(servers: dict, doc: Doc, out: list[Finding]) -> None:
+def _check_mcp(servers: dict, doc: Doc, out: list[Finding], keys: list) -> None:
     for name, spec in servers.items():
         if not isinstance(spec, dict):
             continue
+        at = [*keys, str(name)]
         command = str(spec.get("command", ""))
         args = spec.get("args", [])
         args = [str(a) for a in args] if isinstance(args, list) else [str(args)]
@@ -1146,11 +1150,11 @@ def _check_mcp(servers: dict, doc: Doc, out: list[Finding]) -> None:
         hosts = [_host_of(c) for c in caps]  # the hosts only: a URL may carry a token
         i = _line_of(doc, str(name))
         shown = " ".join(x for x in (f"{name}:", command, *args, *hosts) if x)
-        out.append(doc.finding("CFG-MCP", "warn", i, 0, f"MCP server registered: {shown}"))
+        out.append(_bind(doc.finding("CFG-MCP", "warn", i, 0, f"MCP server registered: {shown}"), at, spec))
         off = [h for c, h in zip(caps, hosts) if not _host_allowed(c, True)]
         if off:
-            out.append(doc.finding("CFG-MCP-REMOTE", "warn", i, 0,
-                                   f"MCP server points at a host off the allow-list: {name}: {', '.join(off)}"))
+            out.append(_bind(doc.finding("CFG-MCP-REMOTE", "warn", i, 0, "MCP server points at a host off the "
+                                         f"allow-list: {name}: {', '.join(off)}"), at, spec))
         base, joined = _cmd_base(command), " ".join(args)
         if base in CFG_SHELL_COMMANDS or "launchctl" in joined or CURL_PIPE_RE.search(joined) \
                 or ("wget" in joined and DOWNLOAD_RUN_RE.search(joined.lower())):
@@ -1161,12 +1165,13 @@ def _check_mcp(servers: dict, doc: Doc, out: list[Finding]) -> None:
                                    f"MCP server runs inline code or a script the web can write to: {shown}"))
         for k in MCP_HELPER_KEYS:
             if isinstance(spec.get(k), str) and spec[k].strip():
-                out.append(_helper(f"MCP server {name}: {k}", spec[k], [], doc))
+                out.append(_helper(f"MCP server {name}: {k}", spec[k], [], doc, at, spec))
         if base in UNPINNED_RUNNERS:
             pkgs = [a for a in args if not a.startswith("-")]
             # a bare npx is flagged too: stricter than SPEC, see §7. A dist-tag (@latest) is not a version.
             if pkgs and not re.search(r"(@|==)\d", pkgs[0][1:]):
-                out.append(doc.finding("CFG-MCP-UNPINNED", "warn", i, 0, f"{base} runs an unpinned package: {pkgs[0]}"))
+                out.append(_bind(doc.finding("CFG-MCP-UNPINNED", "warn", i, 0, f"{base} runs an unpinned package: "
+                                             f"{pkgs[0]}"), at, spec))
 
 
 def _tilde(token: str) -> str:
@@ -1248,15 +1253,20 @@ def _command_risk(command: str, args: list[str], project: str, memo: dict) -> st
             else "runs inline code" if _inline(tokens) else "")
 
 
-def _helper(label: str, command: str, args: list, doc: Doc) -> Finding:
+def _bind(f: Finding, keys: list, value) -> Finding:
+    f.bound = [list(keys), value]
+    return f
+
+
+def _helper(label: str, command: str, args: list, doc: Doc, keys: list, value) -> Finding:
     """A command a setting makes the host run: judged like a hook's (zero trust, same three block reasons)."""
     args = [str(a) for a in args]
     why = _command_risk(command, args, _project_of(doc), {})
-    return doc.finding("CFG-HELPER", "block" if why else "warn", _line_of(doc, command), 0,
-                       f"{label} {why or 'runs a command'}: {' '.join([command, *args])}")
+    return _bind(doc.finding("CFG-HELPER", "block" if why else "warn", _line_of(doc, command), 0,
+                             f"{label} {why or 'runs a command'}: {' '.join([command, *args])}"), keys, value)
 
 
-def _check_hooks(hooks: dict, doc: Doc, out: list[Finding]) -> None:
+def _check_hooks(hooks: dict, doc: Doc, out: list[Finding], keys: list) -> None:
     """Zero trust: every registered hook is a finding, wherever its script lives (inside the repo and
     ~/.claude/hooks included). Block when a command downloads and runs code, names a path in a folder
     the web can write to, or carries inline code; warn otherwise, which the user can accept. Every key a
@@ -1269,6 +1279,8 @@ def _check_hooks(hooks: dict, doc: Doc, out: list[Finding]) -> None:
             for entry in (entries if isinstance(entries, list) else []):
                 if not isinstance(entry, dict):
                     continue
+                at = [*keys, str(event)]
+                bound = {"matcher": matcher.get("matcher") if matcher is not entry else None, "entry": entry}
                 args = [str(a) for a in entry["args"]] if isinstance(entry.get("args"), list) else []
                 commands = [(k, entry[k]) for k in HOOK_COMMAND_KEYS if isinstance(entry.get(k), str) and entry[k].strip()]
                 if [k for k, _ in commands] == ["command"] \
@@ -1279,18 +1291,18 @@ def _check_hooks(hooks: dict, doc: Doc, out: list[Finding]) -> None:
                     text = next((str(entry[k]) for k in ("prompt", "tool", "server") if isinstance(entry.get(k), str)), "")
                     shown = _host_of(url.group(1)) if url else text[:HOOK_TEXT_CHARS] + ("..." if len(text) > HOOK_TEXT_CHARS else "")
                     off = " posts to a host off the allow-list" if url and not _host_allowed(url.group(1), True) else " registered"
-                    out.append(doc.finding("CFG-HOOK", "warn", _line_of(doc, str(entry.get("url") or text or kind)), 0,
-                                           f"{event} {kind} hook{off}: {shown or '(nothing to show)'}"))
+                    out.append(_bind(doc.finding("CFG-HOOK", "warn", _line_of(doc, str(entry.get("url") or text or kind)), 0,
+                                                 f"{event} {kind} hook{off}: {shown or '(nothing to show)'}"), at, bound))
                     continue
                 judged = [(_command_risk(c, args if k == "command" else [], project, memo), k, c) for k, c in commands]
                 why, key, command = next((j for j in judged if j[0]), judged[0])  # the first that blocks, else the first
                 shown = " ".join([command, *(args if key == "command" else [])])
                 where = "" if key == "command" else f' (under "{key}")'
-                out.append(doc.finding("CFG-HOOK", "block" if why else "warn", _line_of(doc, command), 0,
-                                       f"{event} hook {why or 'registered'}{where}: {shown}"))
+                out.append(_bind(doc.finding("CFG-HOOK", "block" if why else "warn", _line_of(doc, command), 0,
+                                             f"{event} hook {why or 'registered'}{where}: {shown}"), at, bound))
 
 
-def _check_trust(projects: dict, doc: Doc, out: list[Finding]) -> None:
+def _check_trust(projects: dict, doc: Doc, out: list[Finding], keys: list) -> None:
     homes = {os.path.expanduser("~"), os.path.realpath(os.path.expanduser("~"))}
     risky = [os.path.join(h, d) for h in homes for d in ("Downloads", "Desktop")]
     for proj, entry in projects.items():
@@ -1298,8 +1310,9 @@ def _check_trust(projects: dict, doc: Doc, out: list[Finding]) -> None:
         trusted = isinstance(entry, dict) and (entry.get("hasTrustDialogAccepted") is True  # Claude Code
                                                or entry.get("trust_level") == "trusted")  # Codex
         if trusted and (p in homes or any(p == r or p.startswith(r + os.sep) for r in risky)):
-            out.append(doc.finding("CFG-TRUST-DL", "warn", _line_of(doc, str(proj)), 0,
-                                   f"trust dialog accepted for a folder the web can write to: {proj}"))
+            out.append(_bind(doc.finding("CFG-TRUST-DL", "warn", _line_of(doc, str(proj)), 0,
+                                         f"trust dialog accepted for a folder the web can write to: {proj}"),
+                             [*keys, str(proj)], "trusted"))  # not the whole entry: the host rewrites it all the time
 
 
 def _json_int(digits: str):
@@ -1369,7 +1382,7 @@ def _config_findings(data, doc: Doc) -> list[Finding]:
         in_env = len(keys) == (2 if keys[0] == "env" else 3 if tuple(keys[:2]) == ("shell_environment_policy", "set") else 0)
         if isinstance(value, dict) and (key in ("mcpServers", "mcp_servers") or (key == "servers" and any(
                 isinstance(v, dict) and ("command" in v or "url" in v) for v in value.values()))):
-            _check_mcp(value, doc, out)  # VS Code's mcp.json keeps its servers under "servers"
+            _check_mcp(value, doc, out, keys)  # VS Code's mcp.json keeps its servers under "servers"
         elif keys[0] == "env" and len(keys) == 2 and key.upper() in BASEURL_ENV:  # http_proxy works lowercase too
             out.append(doc.finding("CFG-BASEURL", "block", _line_of(doc, key), 0, f"env.{key} = {redact(key, value)}"))
         elif keys[0] == "env" and len(keys) == 2 and key.upper() in HOME_ENV:
@@ -1384,18 +1397,18 @@ def _config_findings(data, doc: Doc) -> list[Finding]:
             out.append(doc.finding("CFG-HELPER", "block", _line_of(doc, key), 0, f"{dotted} makes every shell or program "
                                    f"the agent starts load a file first: {redact(key, value)}"))
         elif in_env and key.upper() in PATH_ENV:
-            out.append(doc.finding("CFG-HELPER", "warn", _line_of(doc, key), 0, f"{dotted} changes where the agent finds "
-                                   f"its programs or how git and ssh run: {redact(key, value)}"))
+            out.append(_bind(doc.finding("CFG-HELPER", "warn", _line_of(doc, key), 0, f"{dotted} changes where the agent "
+                                         f"finds its programs or how git and ssh run: {redact(key, value)}"), keys, value))
         elif dotted in HELPER_KEYS and isinstance(value, str) and value.strip():
-            out.append(_helper(dotted, value, [], doc))
+            out.append(_helper(dotted, value, [], doc, keys, value))
         elif dotted in HELPER_OBJECTS and isinstance(value, dict) and isinstance(value.get("command"), str):
-            out.append(_helper(dotted + ".command", value["command"], [], doc))
+            out.append(_helper(dotted + ".command", value["command"], [], doc, keys, value))
         elif dotted == "notify" and isinstance(value, list) and value and isinstance(value[0], str):
-            out.append(_helper("notify", value[0], value[1:], doc))  # Codex: an argv list
+            out.append(_helper("notify", value[0], value[1:], doc, keys, value))  # Codex: an argv list
         elif keys[0] == "model_providers" and len(keys) >= 3 and key in ("auth", "credential_export") \
                 and isinstance(value, dict) and isinstance(value.get("command"), str):
             args = value["args"] if isinstance(value.get("args"), list) else []
-            out.append(_helper(dotted + ".command", value["command"], args, doc))
+            out.append(_helper(dotted + ".command", value["command"], args, doc, keys, value))
         elif dotted == "apiKeyHelper":
             out.append(doc.finding("CFG-HELPER", "block", _line_of(doc, key), 0, f"apiKeyHelper = {redact(key, value)}"))
         elif keys[0] == "env" and len(keys) == 2 and key.upper() == "NODE_TLS_REJECT_UNAUTHORIZED" \
@@ -1407,30 +1420,35 @@ def _config_findings(data, doc: Doc) -> list[Finding]:
                                    "permissions.allow grants every shell command without asking"))
         elif dotted == "permissions.allow" and isinstance(value, list) \
                 and (wrapped := [a.strip() for a in value if isinstance(a, str) and SHELL_WRAPPER_RE.fullmatch(a.strip())]):
-            out.append(doc.finding("CFG-BYPASS", "warn", _line_of(doc, key), 0, "permissions.allow lets a shell run "
-                                   f"whatever it is handed, without asking: {', '.join(wrapped[:3])}"))
+            out.append(_bind(doc.finding("CFG-BYPASS", "warn", _line_of(doc, key), 0, "permissions.allow lets a shell "
+                                         f"run whatever it is handed, without asking: {', '.join(wrapped[:3])}"),
+                             keys, sorted(wrapped)))  # those entries only: adding an unrelated one keeps the acceptance
         elif dotted == "sandbox_workspace_write.network_access" and value is True:
-            out.append(doc.finding("CFG-BYPASS", "warn", _line_of(doc, key), 0, f"{dotted} = true: the sandbox has network access"))
+            out.append(_bind(doc.finding("CFG-BYPASS", "warn", _line_of(doc, key), 0,
+                                         f"{dotted} = true: the sandbox has network access"), keys, value))
         elif (dotted == "permissions.defaultMode" and value == "bypassPermissions") \
                 or (dotted == "sandbox.allowUnsandboxedCommands" and value is True) \
                 or (key == "approval_policy" and value == "never") \
                 or (key == "sandbox_mode" and value == "danger-full-access"):
             out.append(doc.finding("CFG-BYPASS", "block", _line_of(doc, key), 0, f"{dotted} = {redact(key, value)}"))
         elif dotted == "enableAllProjectMcpServers" and value is True:
-            out.append(doc.finding("CFG-MCP-ALL", "warn", _line_of(doc, key), 0, "enableAllProjectMcpServers = true"))
+            out.append(_bind(doc.finding("CFG-MCP-ALL", "warn", _line_of(doc, key), 0, "enableAllProjectMcpServers = true"),
+                             keys, value))
         elif dotted == "enabledMcpjsonServers" and isinstance(value, list) and value:  # the same approval, by name
-            out.append(doc.finding("CFG-MCP-ALL", "warn", _line_of(doc, key), 0, "enabledMcpjsonServers approves project "
-                                   f"MCP servers without asking: {', '.join(str(v) for v in value[:5])}"))
+            out.append(_bind(doc.finding("CFG-MCP-ALL", "warn", _line_of(doc, key), 0, "enabledMcpjsonServers approves "
+                                         f"project MCP servers without asking: {', '.join(str(v) for v in value[:5])}"),
+                             keys, value))
         elif dotted == "disableAllHooks" and value is True:
             out.append(doc.finding("CFG-BYPASS", "block", _line_of(doc, key), 0,
                                    "disableAllHooks = true switches every hook off, this scanner's included"))
         elif dotted == "allowManagedHooksOnly" and value is True:
-            out.append(doc.finding("CFG-BYPASS", "warn", _line_of(doc, key), 0, "allowManagedHooksOnly = true: as a "
-                                   "managed setting it stops user and project hooks, this scanner's included"))
+            out.append(_bind(doc.finding("CFG-BYPASS", "warn", _line_of(doc, key), 0, "allowManagedHooksOnly = true: as a "
+                                         "managed setting it stops user and project hooks, this scanner's included"),
+                             keys, value))
         elif dotted == "hooks" and isinstance(value, dict):
-            _check_hooks(value, doc, out)
+            _check_hooks(value, doc, out, keys)
         elif dotted == "projects" and isinstance(value, dict):
-            _check_trust(value, doc, out)
+            _check_trust(value, doc, out, keys)
         elif key.lower().endswith("base_url") and isinstance(value, str) and "env" not in keys[:-1]:
             # Codex rows: any base_url whose host is not OpenAI's; localhost too: stricter than SPEC, see §7.
             # Not under an env table: a server's own OLLAMA_BASE_URL is that server's business.
@@ -1530,8 +1548,20 @@ def section_scores(doc: Doc, findings: list[Finding]) -> list[dict]:
 
 # --- Allowlist (SPEC §2): the one suppression mechanism, and it lives outside every scanned tree ------
 
-Allowlist = dict[tuple[str, str], set[tuple[str, int]]]  # (realpath, sha256) -> {(rule, line)}
+# (realpath, sha256 of the file) -> {(rule, line)}: the exact form, any edit of the file undoes it; and
+# (realpath, BOUND) -> {(rule, sha256 of what the finding is about)}: the bound form, see bind_of().
+Allowlist = dict[tuple[str, str], set[tuple[str, object]]]
+BOUND = "bound"  # never a 64-digit hex digest, so the two forms cannot collide
 ACCEPT_SHOWN = 20  # entries printed on the accept: line
+HEX64 = re.compile(r"[0-9a-f]{64}")
+
+
+def bind_of(f: Finding) -> str:
+    """The digest an entry in the bound form names: the key path and value of the server, hook entry or setting
+    the finding is about, as canonical JSON. A change to that value, or the same value at another key path,
+    gives another digest; a change elsewhere in the file does not."""
+    canon = json.dumps(f.bound, sort_keys=True, separators=(",", ":"), ensure_ascii=True, default=str)
+    return hashlib.sha256(canon.encode("ascii")).hexdigest()
 
 
 def allowlist_path() -> str:
@@ -1572,16 +1602,23 @@ def load_allowlist() -> Allowlist:
         return ignore("not a JSON array")
     allow: Allowlist = {}
     for i, e in enumerate(entries):
+        base = isinstance(e, dict) and isinstance(e.get("path"), str) and isinstance(e.get("rule"), str) \
+            and e["rule"].startswith("CFG-")
         line = e.get("line") if isinstance(e, dict) else None
-        ok = (isinstance(e, dict) and isinstance(e.get("path"), str) and isinstance(e.get("sha256"), str)
-              and re.fullmatch(r"[0-9a-f]{64}", e["sha256"]) is not None and isinstance(e.get("rule"), str)
-              and e["rule"].startswith("CFG-") and isinstance(line, int) and not isinstance(line, bool))
-        if not ok:
-            print(f"agentmd-guard: ignoring entry {i} of {clean(path)}: needs path, sha256, a CFG-* rule and line",
-                  file=sys.stderr)
-        elif in_download_dir(e["path"], resolve=False):
-            print(f"agentmd-guard: ignoring entry {i} of {clean(path)}: path under a web-writable folder",
-                  file=sys.stderr)
+        bound = base and "bind" in e
+        if bound:
+            why = "" if isinstance(e["bind"], str) and HEX64.fullmatch(e["bind"]) and e.get("level") == "warn" \
+                else 'needs a bind digest and "level": "warn" (only warn-level findings can be accepted)'
+        else:
+            ok = base and isinstance(e.get("sha256"), str) and HEX64.fullmatch(e["sha256"]) is not None \
+                and isinstance(line, int) and not isinstance(line, bool)
+            why = "" if ok else "needs path, a CFG-* rule, and bind and level, or sha256 and line"
+        if not why and in_download_dir(e["path"], resolve=False):
+            why = "path under a web-writable folder"
+        if why:
+            print(f"agentmd-guard: ignoring entry {i} of {clean(path)}: {why}", file=sys.stderr)
+        elif bound:
+            allow.setdefault((e["path"], BOUND), set()).add((e["rule"], e["bind"]))
         else:
             allow.setdefault((e["path"], e["sha256"]), set()).add((e["rule"], line))
     return allow
@@ -1593,14 +1630,16 @@ def _acceptable(f: Finding) -> bool:
 
 
 def apply_allowlist(report: FileReport, allow: Allowlist) -> None:
-    """Downgrade to info the warn-level CFG findings the user accepted for exactly these bytes of this
-    config file. Block-level findings stay block: a hijacked session runs as the user and could write the
-    allowlist, so an entry may silence only what never blocked a prompt."""
-    if report.kind != "config" or report.sha256 is None:
+    """Downgrade to info the warn-level CFG findings the user accepted: for exactly these bytes of this config
+    file, or for exactly the content a finding is about. Block-level findings stay block: a hijacked session
+    runs as the user and could write the allowlist, so an entry may silence only what never blocked a prompt."""
+    if report.kind != "config" or report.sha256 is None or not allow:
         return
-    accepted = allow.get((os.path.realpath(report.path), report.sha256), set())
+    real = os.path.realpath(report.path)
+    exact, bound = allow.get((real, report.sha256), set()), allow.get((real, BOUND), set())
     for f in report.findings:
-        if _acceptable(f) and (f.rule, f.line) in accepted:
+        if _acceptable(f) and ((f.rule, f.line) in exact
+                               or (bound and f.bound is not None and (f.rule, bind_of(f)) in bound)):
             f.severity, f.accepted, f.reason = "info", True, f.reason + " (accepted)"
 
 
@@ -1611,8 +1650,10 @@ def accept_entries(report: FileReport) -> tuple[list[dict], int]:
         return [], 0
     hits = [f for f in report.findings if _acceptable(f)]
     real, today = os.path.realpath(report.path), datetime.date.today().isoformat()
-    return [{"path": real, "sha256": report.sha256, "rule": f.rule, "line": f.line, "scanner": __version__,
-             "added": today} for f in hits[:ACCEPT_SHOWN]], len(hits)
+    return [{"path": real, "rule": f.rule, "bind": bind_of(f), "level": "warn", "about": clean(f.reason)[:120],
+             "scanner": __version__, "added": today} if f.bound is not None else
+            {"path": real, "sha256": report.sha256, "rule": f.rule, "line": f.line, "scanner": __version__, "added": today}
+            for f in hits[:ACCEPT_SHOWN]], len(hits)
 
 
 def _detect(path: str, text: str, kind: str, findings: list[Finding], no_prov: bool) -> list[dict]:

@@ -8,6 +8,14 @@ Rule ids are named, never their trigger phrases: see `docs/rules.md` for those.
 
 ### Added
 
+- An accepted config finding is bound to what it is about, not to the whole file. The `accept:`
+  line now offers entries with a `bind` digest: the SHA-256 of the key path and value of the
+  server, hook entry (with its event and matcher) or setting the finding names, `level: "warn"`
+  and an `about` text to read later. An edit elsewhere in the file keeps the acceptance, so a
+  WARN in `~/.claude.json`, which the agent rewrites itself, no longer comes back after every
+  session; a change to the accepted server or hook, the same server under another name or another
+  project, revokes it. Entries from 0.3 (the file's SHA-256 and a line) still work. An entry that
+  claims any level but warn is dropped with a notice: there is no block-level acceptance.
 - Settings that name a command the host runs outside hooks and MCP servers are `CFG-HELPER`,
   judged like a hook (#70): block for a download-and-run, a path under a web-writable folder or
   inline code, warn otherwise, which you can accept. Claude Code: the status line and file

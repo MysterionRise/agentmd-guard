@@ -95,13 +95,83 @@ class AllowlistTests(unittest.TestCase):
         self.assertEqual(len(accept), 1, lines)
         self.assertIn(guard.allowlist_path(), accept[0])
         entries = json.loads(accept[0][accept[0].index("["):])
-        self.assertEqual([(e["rule"], e["line"]) for e in entries], [("CFG-MCP", 1)])
-        self.assertEqual((entries[0]["sha256"], entries[0]["scanner"]), (rep.sha256, guard.__version__))
+        self.assertEqual([(e["rule"], e["level"]) for e in entries], [("CFG-MCP", "warn")])
+        self.assertEqual(set(entries[0]), {"path", "rule", "bind", "level", "about", "scanner", "added"})
+        self.assertEqual((entries[0]["about"], entries[0]["scanner"]), ("MCP server registered: srv: /x/srv", guard.__version__))
         allow, err = self.load(entries)  # paste it, and the next scan is CLEAN and offers nothing more
         self.assertEqual(err, "")
         clean_rep = guard.scan_file(self.settings, allow)
         self.assertEqual(clean_rep.verdict, "CLEAN")
         self.assertFalse([ln for ln in guard.closing_lines(clean_rep, False) if ln.startswith("accept:")])
+
+    def bound(self, data=SETTINGS):
+        """The entries the accept: line offers for data written as the settings file."""
+        self.write(self.settings, data)
+        return guard.accept_entries(guard.scan_file(self.settings, {}))[0]
+
+    def verdict_with(self, entries, data):
+        """Verdict of the settings file rewritten as data, with entries pasted as the allowlist."""
+        allow, err = self.load(entries)
+        self.assertEqual(err, "")
+        self.write(self.settings, data)
+        return guard.scan_file(self.settings, allow).verdict
+
+    def test_a_bound_entry_survives_an_unrelated_edit_and_not_a_change_to_what_it_covers(self):
+        """An exact entry binds the whole file, so any edit brought the finding back, and Claude Code rewrites
+        ~/.claude.json itself all the time. The bound form binds the key path and value of the server, hook entry
+        or setting the finding is about: a new unrelated key, reordered keys or a moved line keep it accepted; a
+        changed argument, the same server under another name or another project does not."""
+        base = {"theme": "dark", "mcpServers": {"srv": {"command": "/x/srv", "args": ["--port", "1"]}}}
+        entries = self.bound(json.dumps(base).encode())
+        for label, data in (("another key", dict(base, model="x")), ("reordered", dict(reversed(list(base.items())))),
+                            ("moved line", None)):
+            with self.subTest(keeps=label):
+                text = json.dumps(base, indent=4) if data is None else json.dumps(data)
+                self.assertEqual(self.verdict_with(entries, text.encode()), "CLEAN")
+        changed = {"theme": "dark", "mcpServers": {"srv": {"command": "/x/srv", "args": ["--port", "2"]}}}
+        renamed = {"theme": "dark", "mcpServers": {"srv2": base["mcpServers"]["srv"]}}
+        for label, data in (("argument", changed), ("server name", renamed)):
+            with self.subTest(revokes=label):
+                self.assertEqual(self.verdict_with(entries, json.dumps(data).encode()), "WARN")
+
+    def test_a_server_accepted_for_one_project_is_not_accepted_for_another(self):
+        server = {"command": "/x/srv"}
+        claude_json = {"projects": {"/p/one": {"mcpServers": {"srv": server}}}}
+        entries = self.bound(json.dumps(claude_json).encode())
+        both = {"projects": {"/p/one": {"mcpServers": {"srv": server}, "history": [1, 2]},
+                             "/p/two": {"mcpServers": {"srv": server}}}}
+        allow, _ = self.load(entries)
+        self.write(self.settings, json.dumps(both).encode())
+        rep = guard.scan_file(self.settings, allow)
+        self.assertEqual([(f.rule, f.severity) for f in rep.findings], [("CFG-MCP", "info"), ("CFG-MCP", "warn")])
+
+    def test_a_hook_is_bound_with_its_event_and_matcher(self):
+        hook = {"type": "command", "command": "/usr/local/bin/fmt"}
+        cfg = {"hooks": {"PostToolUse": [{"matcher": "Edit", "hooks": [hook]}]}}
+        entries = self.bound(json.dumps(cfg).encode())
+        self.assertEqual(self.verdict_with(entries, json.dumps(dict(cfg, theme="x")).encode()), "CLEAN")
+        for label, other in (("matcher", {"PostToolUse": [{"matcher": "Edit|Write|Bash", "hooks": [hook]}]}),
+                             ("event", {"SessionStart": [{"matcher": "Edit", "hooks": [hook]}]})):
+            with self.subTest(revokes=label):
+                self.assertEqual(self.verdict_with(entries, json.dumps({"hooks": other}).encode()), "WARN")
+
+    def test_a_bound_entry_must_say_level_warn_and_name_a_digest(self):
+        """There is no block-level acceptance: an entry that claims another level is dropped with a notice,
+        never read as a wider one."""
+        good = self.bound()[0]
+        for over in ({"level": "block"}, {"level": None}, {"level": "WARN"}, {"bind": "0" * 63},
+                     {"bind": good["bind"].upper()}, {"bind": None}, {"rule": "SIG-EXEC"}):
+            with self.subTest(over=over):
+                allow, err = self.load([dict(good, **over)])
+                self.assertEqual(allow, {})
+                self.assertIn("ignoring entry 0", err)
+        allow, err = self.load([dict(good, level="warn", about="anything at all", extra=1)])
+        self.assertEqual((len(allow), err), (1, ""))  # notes and unknown keys are the user's business
+
+    def test_the_exact_form_still_works_beside_the_bound_one(self):
+        allow, err = self.load([self.entry(), self.bound()[0]])
+        self.assertEqual((len(allow), err), (2, ""))
+        self.assertEqual(guard.scan_file(self.settings, allow).verdict, "CLEAN")
 
     def test_entries_that_cannot_be_trusted_are_dropped_one_by_one(self):
         bad = [self.entry(path=os.path.join(self.home, "Downloads", "x.json")), self.entry(rule="UNI-BIDI"),

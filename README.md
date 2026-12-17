@@ -383,9 +383,17 @@ scan reports those findings as `info` marked `(accepted)`, the verdict line says
 
 What an entry means, and why it is safe to have:
 
-- An entry names the file's real path, the SHA-256 of its exact bytes, one rule
-  id and one line. Any edit to the file, a new finding under an old rule id, or
-  a copy of the file elsewhere brings the finding back.
+- An entry names the file's real path, one rule id, and a `bind` digest: the SHA-256 of
+  the key path and value of the one server, hook entry or setting the finding is about.
+  An edit elsewhere in the file keeps it accepted, which matters for `~/.claude.json`, a
+  file the agent rewrites itself. A change to that server or hook, the same server under
+  another name or another project, a new finding, or a copy of the file elsewhere brings
+  the finding back. Its `level` is always `warn`; `about` repeats the finding so you can
+  read the file later. Entries written by 0.3 (the SHA-256 of the whole file and a line
+  number) still work and go stale at the first edit.
+- A bound entry binds what it names and nothing around it. Text added next to an accepted
+  server or hook (a comment, an unrelated key) is not part of what you accepted, so read
+  the whole file again when a report shows something new in it.
 - Only warn-level `CFG-*` findings in config files can be accepted. Hidden text
   (`UNI-*`, `HID-*`), prose signatures and every block-level finding stay as
   they are whatever the file says: a hijacked session runs as you and could
