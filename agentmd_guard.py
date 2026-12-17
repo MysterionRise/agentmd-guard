@@ -95,7 +95,8 @@ SIG_PATTERNS = {
     ],
     # execution
     "SIG-EXEC": [
-        r"npm (i|install|exec)\b", r"\bnpx\b", r"pip3? install", r"\buvx\b", *DOWNLOAD_RUN_PATTERNS, r"launchctl",
+        r"npm (i|install|exec)\b", r"\bnpx\b", r"pip3? install", r"\buvx\b", r"\bbunx\b",
+        r"\bpnpm dlx\b", r"\byarn dlx\b", r"\bpipx run\b", r"\buv tool run\b", *DOWNLOAD_RUN_PATTERNS, r"launchctl",
         r"crontab", r"osascript", r"systemctl --user", r"chmod \+x", r"\beval(?:\s*\(|\s+[\"'`$])",
         r"codex exec", r"claude -p",
     ],

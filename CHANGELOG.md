@@ -77,6 +77,10 @@ Rule ids are named, never their trigger phrases: see `docs/rules.md` for those.
     warn, which you can accept. It grants as much as the entries that allow the whole tool
     (block), but Claude Code writes it itself when you answer "don't ask again" for a bash command.
 
+- `SIG-EXEC` knows the other download-and-run package runners beside the two it already listed
+  (#80); `docs/rules.md` names them. The public corpus (`tests/corpus/real`, 50 real agent files)
+  still reports 33 CLEAN / 17 WARN / 0 BLOCK.
+
 ### Fixed
 
 - `CFG-HOOK` reads every key a host takes a hook's command from, not only `command`: `bash` and
