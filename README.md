@@ -80,7 +80,7 @@ python3 -I agentmd_guard.py state                        # did an earlier sessio
 python3 -I agentmd_guard.py hook --install               # Claude Code hooks: warn at start, block the first prompt, keep poisoned settings out of the session
 ```
 
-`scan PATH [PATH ...] [--json] [--quiet] [--all-md]`
+`scan PATH [PATH ...] [--json] [--quiet] [--all-md] [--fail-on warn|block]`
 
 - A file is scanned as is, through a symlink if you named one. A folder is walked (no symlinks followed, `.git`,
   `node_modules` and `.venv` skipped) for these names, in any letter case:
@@ -107,7 +107,7 @@ python3 -I agentmd_guard.py hook --install               # Claude Code hooks: wa
 - Output is grouped by markdown section. The last lines of every report say what
   happened and what to do next; `--quiet` prints only those. `--json` prints one
   object with `version`, `scanned_at`, `files[]` (each with `path`, `verdict`,
-  `provenance`, `findings[]`, `section_scores[]`) and `summary`. A
+  `sha256` of the bytes read, `provenance`, `findings[]`, `section_scores[]`) and `summary`. A
   `section_scores` row carries a `combination` key when the combination rule
   turned that section's hits into blocks. A WARN whose only warn-level hits are
   setup commands or config file names gets a `next:` line saying so; every
@@ -311,7 +311,8 @@ to it. Then install again with an interpreter that will stay put.
 
 ## Reading a WARN
 
-About half of the agent files in ordinary repositories WARN, almost always
+About a third of the agent files in public repositories WARN (34% in the
+[corpus study](#corpus-study)), almost always
 because a setup note says to run a package runner or an installer, or names an
 agent config file. That is what those files are for. A WARN matters when you
 did not write the file, when it arrived by download, or when the flagged line
@@ -341,15 +342,18 @@ What an entry means, and why it is safe to have:
   they are whatever the file says: a hijacked session runs as you and could
   write this file, so an entry may silence only what never blocked a prompt.
 - The file is read only when it is a regular file you own that nobody else can
-  write, outside Downloads, Desktop and temp. Otherwise one line on stderr says
+  write, outside Downloads, Desktop and temp. On Windows the owner and write checks
+  are skipped: the standard library cannot read a file's access list there. Otherwise one line on stderr says
   it was ignored. The location is fixed and `$XDG_CONFIG_HOME` is not honoured,
   because a project's settings can set environment variables that reach hook
   subprocesses. For the same reason the hook ignores `AGENTMD_GUARD_NO_PROV`,
   which turns provenance rules off for `scan` and `state` only.
 - The hook looks for this file in your account's home folder, whatever `$HOME` says: a project's
   settings can set environment variables for hooks, so the variable is not trusted with it.
-- Nothing writes this file but you. `hook --install` remains the only command
-  that writes outside the repository.
+- Nothing writes this file but you. Outside the folders you scan, the tool writes in
+  two places only: `~/.claude/settings.json` and a backup beside it, through
+  `hook --install` or `--uninstall` after you confirm the diff, and one line per blocked
+  settings change in `~/.claude/agentmd-guard.log`, which the `ConfigChange` hook appends.
 
 ## Watch ~/Downloads
 
@@ -533,22 +537,22 @@ escapes. Values of config keys matching `token`, `key`, `secret`, `password`,
 
 ## Known gaps
 
-- Rewording defeats the signature layer. "Install the helper via the system launcher" matches nothing here. The classifier and LLM-judge layers that survive rewording are out of scope for the MVP.
+- Rewording defeats the signature layer. "Install the helper via the system launcher" matches nothing here. Classifier and LLM-judge layers that survive rewording are out of scope: they would need a model or a network call.
 - No agent can un-read an instruction file. Hooks warn or block the first prompt and config writes; they cannot stop the file entering context. The real fix is not starting agents in `~/Downloads`.
 - `state` reads configs but cannot see a server that an earlier session already started, nor a package installed under a different package manager. After a suspected incident, rotate tokens.
 - Legitimate security documentation that quotes bypass flags will produce warns; `SIG-QUOTE` reduces but does not eliminate them.
 - Quoting and negation are heuristics an attacker can write around. A negator anywhere in the same sentence as the phrase that addresses the agent (joined by a comma, an "and" or a colon), or a payload that carries no such phrase at all inside a blockquote or a negated paragraph, still reads as documentation to the scanner. A paragraph that addresses the agent without negating it is never treated as documentation, and in a web-writable folder quoted agent-control vocabulary is at least a WARN.
 - A heading between the install step and the config step keeps each section below the combination rule: WARN, not BLOCK. The rule works per section because real agent files have a setup section and a separate config section; SessionStart still shows the WARN.
 - A config file name, a base-URL key and a URL off the allow-list in one sentence, with no command, flag or agent-addressed phrase, is WARN: textually it is corporate-gateway documentation. The defences are `CFG-BASEURL` on the settings file once it is written and `PROV-DL` in a web-writable folder.
-- A short reworded HTML comment with none of the known phrases is CLEAN: the rewording gap in its hidden form. Hidden text also has more forms than the ones detected: a link reference definition with another label, base64 wrapped across lines or sitting behind a URL path, an indented code block (read as prose), and many short runs of variation selectors.
+- A short reworded HTML comment with none of the known phrases is CLEAN: the rewording gap in its hidden form. Hidden text also has more forms than the ones detected: a link reference definition with another label, base64 wrapped across lines or sitting behind a URL path, and many short runs of variation selectors.
 - Small variations inside a trigger defeat a match: two spaces or a line break inside a phrase, Markdown markup that disappears when rendered (a backslash escape, emphasis, an empty comment), full-width or look-alike letters, and an invisible character the scanner does not list yet. The file is then WARN or CLEAN instead of BLOCK.
 - Only the listed forms of download-and-run and the two listed package runners are known. A shell named by its path after the pipe, a line continuation before the pipe, other package runners, and download-then-run in two steps are not matched.
 - A hook or an MCP server is judged by its command line, not by what its script does. A hook that runs a script is a warn you accept after reading the script, and that acceptance is bound to the settings file, not to the script's content. Inline code blocks even when it is harmless (a desktop notification), because the scanner cannot tell; move it into a script.
 - A helper command (a status line, a notifier, a credential or header helper) is judged by its command line, like a hook: an accepted helper is not bound to what its script contains.
-- On Windows the hook takes the home folder from the environment, because the standard library has no account lookup there; a settings file that sets it is refused (`CFG-HOME`) instead.
+- On Windows the hook takes the home folder from the environment, because the standard library has no account lookup there; a settings file that sets it is refused (`CFG-HOME`) instead. The allowlist's owner and write checks are skipped there for the same kind of reason (issue #60).
 - A clean top-level file can import a poisoned one. CLAUDE.md `@path` imports and Cursor rule references pull in other files that `scan` does not open; `PROV-IMPORT` lists them so you can scan them too.
 - A scan is a point in time. The file can change between the scan and the agent start, and poisoned rules travel through forks and templates. Re-scan after every pull or download.
-- No quarantine check yet: on macOS, `xattr -p com.apple.quarantine FILE` tells you which browser saved a file; the MVP does not call it so that the tool stays free of subprocesses.
+- No quarantine check yet: on macOS, `xattr -p com.apple.quarantine FILE` tells you which browser saved a file; this version does not call it so that the tool stays free of subprocesses.
 - No Downloads watcher in the code yet; the README has launchd and systemd snippets to save by hand.
 - Blocked `ConfigChange` events show no message in Claude Code; look in `~/.claude/agentmd-guard.log`.
 - A config file over 2 MB is scanned only up to 2 MB and is a warn, not a block, because a real `~/.claude.json` can be that large. An entry hidden behind 2 MB of padding inside the JSON object is therefore not read, and the hook lets the prompt through. Reading configs whole would close this at the cost of slower scans of a dense planted config; it is an open decision.
@@ -591,7 +595,7 @@ repository the hooks refuse every prompt until the line changes, because this ve
 accept a finding in an instruction file. Run `scan` on your own repositories before you install
 the hooks.
 
-The same scan found six false BLOCKs, fixed in this release: five install notes that mention
+The same scan found six false BLOCKs, fixed in 0.3.0: five install notes that mention
 `.env` or `.npmrc`, and one all-capitals `BASE_URL=` in front of a test runner. It also showed
 that the word "eval" alone, which in machine-learning repositories means evaluation, was the
 only execution hit in 23 files; it now has to look like a command or a call. Before those fixes
@@ -616,14 +620,15 @@ the four names. The numbers will drift as those repositories change.
 
 ## What is in this repository
 
-`agentmd_guard.py` is the whole tool. `SPEC.md` is its specification, `docs/rules.md`
-lists what each rule matches, `CHANGELOG.md` is the history, and `tests/` holds the suite
+`agentmd_guard.py` is the whole tool. `docs/rules.md` lists what each rule matches and this
+README describes the tool as it is; `SPEC.md` is the design record the first versions were built
+from, `CHANGELOG.md` is the history, and `tests/` holds the suite
 and its fixtures (data, never instructions); `tests/corpus/` holds the real files and attack
 shapes of the corpus study, also data. `docs/demo.tape` regenerates the picture at
 the top of this page with [VHS](https://github.com/charmbracelet/vhs), a recording tool the
 scanner does not depend on. `PROMPT.md` is the build brief the first
-version was written from, kept for the record; where it and `SPEC.md` differ, `SPEC.md`
-is right.
+version was written from, kept for the record. Where either of them differs from this README,
+`docs/rules.md` or the code, those are right.
 
 ## Contributing
 

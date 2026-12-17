@@ -13,8 +13,9 @@ payloads or working bypasses in public issues.
 
 - The scanner executing, importing or evaluating anything derived from a scanned file;
   any network access; reading a FIFO, device or socket, or following a symlink during a
-  folder walk; writing through a symlink; writing anywhere except
-  `~/.claude/settings.json` through `hook --install` after an explicit confirmation.
+  folder walk; writing through a symlink; writing anywhere except `~/.claude/settings.json`
+  and its backup through `hook --install` or `--uninstall` after an explicit confirmation, and
+  the one-line-per-event log `~/.claude/agentmd-guard.log` that the `ConfigChange` hook appends to.
 - Output that lets a scanned file hide text from the reader or inject terminal escapes
   (every printed string renders invisible characters as `U+XXXX`).
 - A 2 MB input, or a config file with any number of entries, that takes more than the

@@ -1,6 +1,8 @@
-# Kickoff prompt
+# Kickoff prompt (historical)
 
-Start Claude Code in this folder and paste this as the first message:
+The brief the first version was built from in October 2026, kept for the record. It is not how to
+use or build the tool today: see `README.md` and `CONTRIBUTING.md`. It was given to Claude Code as
+its first message:
 
 ```
 Read CLAUDE.md and SPEC.md, then build agentmd-guard in this order, committing after each step. Red fixture tests are expected until step 5.

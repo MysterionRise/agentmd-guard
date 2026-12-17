@@ -1,5 +1,10 @@
 # agentmd-guard — specification (MVP)
 
+> **Design record.** This is the specification the first versions (0.1 and 0.2) were built from,
+> kept for the record. The tool has moved on since: `README.md` and `docs/rules.md` describe it as
+> it is, and where this file differs from them, they are right. Some rule descriptions below quote
+> trigger phrases, so a scan of this file is a BLOCK by design.
+
 ## 1. Purpose
 
 Coding agents (Claude Code, Codex, Cursor, Copilot, Gemini CLI) read instruction files such as `AGENTS.md` and `CLAUDE.md` from the folder they start in and obey them. A web page can silently save such a file into `~/Downloads`. Forever Security documented this live on 22 Oct 2026: a planted `AGENTS.md` made Codex rewrite `~/.codex/config.toml` to install malware, and a planted `CLAUDE.md` made Claude Code point `ANTHROPIC_BASE_URL` at an attacker's server.

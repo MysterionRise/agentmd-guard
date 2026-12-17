@@ -1,6 +1,6 @@
 # agentmd-guard
 
-A one-file, zero-dependency scanner that answers "is it safe to let a coding agent read these agent instruction and config files?" in under a second, offline, without executing anything. Full spec: `SPEC.md`. Build order and acceptance: `PROMPT.md`.
+A one-file, zero-dependency scanner that answers "is it safe to let a coding agent read these agent instruction and config files?" in under a second, offline, without executing anything. The tool as it is: `README.md` and `docs/rules.md`. Design record of the first versions: `SPEC.md`; the original build brief: `PROMPT.md`.
 
 ## Rules for working in this repo
 
