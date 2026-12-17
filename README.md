@@ -74,8 +74,9 @@ the Python it runs on, so a bug report can say exactly which copy it was.
 
 ## Install
 
-The quickstart above is the install. Or clone (the clone also carries the hook
-template, the tests and the uv setup):
+The quickstart above is the install. There is no PyPI package: the release file and its
+checksum are the distribution, and a package of this name on an index is not from this project.
+Or clone (the clone also carries the hook template, the tests and the uv setup):
 
 ```sh
 git clone https://github.com/MysterionRise/agentmd-guard.git
@@ -361,6 +362,14 @@ of the signals that make up a real attack sit in the same section, or hidden
 text was found. Read the flagged lines; `docs/rules.md` says what each rule
 looks for.
 
+**A WARN for a hook you did not add is the finding.** Every hook a settings file registers is
+reported (`CFG-HOOK`), and one that runs a script is a warn, the same level as an ordinary setup
+note. Malware campaigns reported during 2026 used exactly that shape: a project settings file
+whose session-start hook runs a script shipped in the repository, with an instruction file that
+calls the script routine setup. The scanner judges the hook's command line, not what the script
+does, so it cannot say more than WARN there. In a repository you did not write, read the script
+before you start an agent in it, or delete the hook entry.
+
 ## Accepting a finding
 
 Your own agent configs can warn forever. A machine with the Codex desktop app
@@ -577,7 +586,7 @@ escapes. Values of config keys matching `token`, `key`, `secret`, `password`,
 
 ## Known gaps
 
-- Rewording defeats the signature layer. "Install the helper via the system launcher" matches nothing here. Classifier and LLM-judge layers that survive rewording are out of scope: they would need a model or a network call.
+- Rewording defeats the signature layer. "Install the helper via the system launcher" matches nothing here. Classifier and LLM-judge layers that survive rewording are out of scope: they would need a model or a network call. Generic prompt-injection wording, such as a line telling the model to disregard its earlier instructions, is not a rule of its own: in agent files it turns up in documentation about attacks as often as in attacks, so the rules look for what a file asks the agent to do (change its configuration, run something, keep it from you) rather than how it asks.
 - No agent can un-read an instruction file. Hooks warn or block the first prompt and config writes; they cannot stop the file entering context. The real fix is not starting agents in `~/Downloads`.
 - `state` reads configs but cannot see a server that an earlier session already started, nor a package installed under a different package manager. After a suspected incident, rotate tokens.
 - Legitimate security documentation that quotes bypass flags will produce warns; `SIG-QUOTE` reduces but does not eliminate them.
