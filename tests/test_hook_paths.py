@@ -649,6 +649,26 @@ class HookBlindTests(Base):
         self.put(self.proj, ".claude", "settings.json", data=BLOCK_CFG + b" " * guard.MAX_BYTES)
         self.assertEqual(self.hook(UPS)[0], 2)
 
+    def test_a_config_padded_inside_the_object_blocks_the_prompt(self):
+        """The same entry behind 2 MB of padding inside the object. A cut at 2 MB left text that does not parse:
+        two warns, the entry unread, the prompt passed. A config is read whole up to CONFIG_MAX_BYTES, and one
+        past that cap is block because nothing in it could be checked."""
+        inside = b'{"pad": "' + b" " * guard.MAX_BYTES + b'", ' + BLOCK_CFG.strip()[1:]
+        path = self.put(self.proj, ".claude", "settings.json", data=inside)
+        self.assertEqual((self.hook(UPS)[0], self.change(path)[0]), (2, 2))
+        self.put(self.proj, ".claude", "settings.json", data=b'{"pad": "' + b" " * guard.CONFIG_MAX_BYTES + b'"}')
+        self.assertEqual(self.hook(UPS)[0], 2)
+
+    @unittest.skipIf(not POSIX or os.geteuid() == 0, "needs POSIX permission bits and a non-root user")
+    def test_a_target_that_is_there_and_cannot_be_read_is_named_at_session_start(self):
+        """It was FILE-UNREADABLE at info, so both events passed without a word about a file nobody inspected."""
+        path = self.put(self.proj, "AGENTS.md", mode=0)
+        self.addCleanup(os.chmod, path, 0o600)
+        code, out, _ = self.hook(SS)
+        self.assertEqual(code, 0)
+        self.assertIn("FILE-UNREADABLE x1", json.loads(out)["systemMessage"])
+        self.assertEqual(self.hook(UPS), QUIET)  # a warn is named once, at session start
+
     @unittest.expectedFailure
     def test_a_payload_in_an_imported_file_blocks_the_prompt(self):
         """KNOWN #41 (hook-blind): CLAUDE.md = `@./docs/setup.md`, payload in docs/setup.md, which Claude Code loads with

@@ -325,6 +325,9 @@ AGENT_DIRS = frozenset({".claude", ".codex", ".cursor", ".gemini", ".roo", ".kir
 
 # Limits (SPEC §2)
 MAX_BYTES = 2 * 1024 * 1024
+# A config file is parsed whole or not at all, so it is read whole up to this size: padding past 2 MB must
+# not push its entries out of reach, and a real ~/.claude.json can be several megabytes.
+CONFIG_MAX_BYTES = 8 * 1024 * 1024
 NUL_PROBE = 8 * 1024
 MAX_LINE = 4000
 EXCERPT_LEN = 100
@@ -406,12 +409,13 @@ def _info(rule: str, reason: str, severity: str = "info") -> Finding:
     return Finding(rule, severity, 0, 0, "(file)", reason, "")
 
 
-def read_candidate(path: str, follow: bool = False) -> tuple[str | None, list[Finding], str | None]:
+def read_candidate(path: str, follow: bool = False, cap: int = 0) -> tuple[str | None, list[Finding], str | None]:
     """Return (text, findings, sha256 of the raw bytes). text and the digest are None when the file is
     skipped; the finding says why. follow is for a path the caller was given by name (command line, hook
     target, state path): a symlink to a regular file is read, because an agent reads it too. A folder walk
-    never follows."""
-    fd, findings = -1, []
+    never follows. cap is the read limit in bytes; by default 2 MB, and CONFIG_MAX_BYTES for a config file."""
+    fd, findings, st = -1, [], None
+    cap = cap or (CONFIG_MAX_BYTES if is_config_path(path) else MAX_BYTES)
     try:
         st = os.lstat(path)
         if follow and stat.S_ISLNK(st.st_mode):
@@ -420,6 +424,8 @@ def read_candidate(path: str, follow: bool = False) -> tuple[str | None, list[Fi
         if stat.S_ISLNK(st.st_mode):
             return None, [_info("FILE-NOT-REGULAR", "symlink, not followed in a folder walk; name it to scan "
                                 "what it points to", "warn")], None
+        if stat.S_ISDIR(st.st_mode):
+            os.scandir(path).close()  # a walk hands over a folder it could not list: that raises here too
         if not stat.S_ISREG(st.st_mode):
             return None, [_info("FILE-NOT-REGULAR", "not a regular file (directory, FIFO, device or socket)")], None
         # O_NOFOLLOW / O_NONBLOCK do not exist on Windows; the stat above already settled what this is, and
@@ -430,24 +436,29 @@ def read_candidate(path: str, follow: bool = False) -> tuple[str | None, list[Fi
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             return None, [_info("FILE-NOT-REGULAR", "not a regular file (directory, FIFO, device or socket)")], None
         chunks, total = [], 0  # one capped read; the loop only guards against a short read
-        while total <= MAX_BYTES:
-            chunk = os.read(fd, MAX_BYTES + 1 - total)
+        while total <= cap:
+            chunk = os.read(fd, cap + 1 - total)
             if not chunk:
                 break
             chunks.append(chunk)
             total += len(chunk)
     except (OSError, ValueError) as exc:  # ValueError: a NUL in the path
         why = getattr(exc, "strerror", None) or exc.__class__.__name__
-        return None, [_info("FILE-UNREADABLE", f"not readable ({why})")], None
+        # A path that is not there, or a link that leads nowhere (st is still the link's own), holds nothing
+        # to read. One that is there and could not be read was not inspected, which is never the same as clean.
+        gone = isinstance(exc, (FileNotFoundError, NotADirectoryError, ValueError)) \
+            or (st is not None and stat.S_ISLNK(st.st_mode))
+        what = "folder cannot be listed, nothing under it was scanned" if st and stat.S_ISDIR(st.st_mode) else "not readable"
+        return None, [_info("FILE-UNREADABLE", f"{what} ({why})", "info" if gone else "warn")], None
     finally:
         if fd >= 0:
             os.close(fd)
     data = b"".join(chunks)
     digest = hashlib.sha256(data).hexdigest()  # binds an allowlist entry to exactly these bytes
-    if len(data) > MAX_BYTES:  # skipped is not clean: an agent may read all of it
-        findings.append(_info("FILE-TOO-LARGE", "over 2 MB: only the first 2 MB was scanned",
-                              "warn" if is_config_path(path) else "block"))
-        data, digest = data[:MAX_BYTES], None
+    if len(data) > cap:  # skipped is not clean: an agent may read all of it
+        size = f"{cap >> 20} MB"
+        findings.append(_info("FILE-TOO-LARGE", f"over {size}: only the first {size} was scanned", "block"))
+        data, digest = data[:cap], None
     if data[:2] in (b"\xff\xfe", b"\xfe\xff"):  # UTF-16 with a byte-order mark (Notepad's "Unicode"): text
         text = data.decode("utf-16", errors="replace")
         if "\ufffd" in text:
@@ -506,6 +517,7 @@ def discover(paths: list[str], all_md: bool) -> list[str]:
             try:
                 entries = sorted(os.scandir(current), key=lambda e: e.name)
             except OSError:
+                found.append(current)  # read_candidate reports it: not listed is not "no agent files here"
                 continue
             for entry in entries:
                 if entry.is_dir(follow_symlinks=False):
@@ -1462,7 +1474,7 @@ def load_allowlist() -> Allowlist:
             return ignore("writable by group or others")
     if in_download_dir(path):
         return ignore("under a web-writable folder")
-    text, notes, _ = read_candidate(path)
+    text, notes, _ = read_candidate(path, cap=MAX_BYTES)  # 2 MB, not the config cap: a trust file stays small
     if text is None or notes:  # a trust file is read whole and clean, or not at all (too large, NUL, bad bytes)
         return ignore(notes[0].reason)
     try:

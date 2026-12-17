@@ -6,6 +6,21 @@ Rule ids are named, never their trigger phrases: see `docs/rules.md` for those.
 
 ## [Unreleased]
 
+### Fixed
+
+- Not inspected no longer reads as CLEAN or passes at warn, in three places:
+  - A folder that cannot be listed is a warn-level `FILE-UNREADABLE` report that names it. It was
+    skipped in silence, and a scan of nothing but that folder said CLEAN, exit 0.
+  - A file that is there and cannot be read is `FILE-UNREADABLE` at warn. It was info, so a hook
+    target the scanner could not open passed both events without a word. A missing path, a dangling
+    link and a link loop stay info.
+  - A config file is read whole up to 8 MB, because a config is parsed whole or not at all. The
+    2 MB cut left a padded file unparseable, at warn, with its entries unread and prompts passing.
+    Past 8 MB `FILE-TOO-LARGE` is block for a config file too (it was warn). The allowlist keeps
+    its 2 MB limit.
+  The false-BLOCK gate (`make corpus`, 931 real agent files) reads 705 CLEAN / 226 WARN / 0 BLOCK
+  before and after.
+
 ### Changed
 
 - The line limit on `agentmd_guard.py` is a drift alarm at 3,000 lines, not a budget (`CLAUDE.md`,

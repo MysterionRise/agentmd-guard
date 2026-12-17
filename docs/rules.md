@@ -234,10 +234,11 @@ Provenance rules are off when `AGENTMD_GUARD_NO_PROV=1` is set, as in the test s
 ## File-level (FILE-UNREADABLE, FILE-NOT-REGULAR, FILE-LINK, FILE-TOO-LARGE, FILE-BINARY, FILE-ENCODING, FILE-ERROR, LINE-LONG)
 
 The scanner itself failed on this file, so it was not fully checked (`FILE-ERROR`, block: the
-other files are still scanned). Missing or unreadable path, a dangling link or a link loop (info); a directory, FIFO, device or
+other files are still scanned). Missing path, a dangling link or a link loop (info); a file that is there and cannot be read, or a
+folder that cannot be listed, so that nothing under it was scanned (warn); a directory, FIFO, device or
 socket, never opened (info); a symlink you named, or one among the hook's or `state`'s files,
 is read through to a regular file and says so (`FILE-LINK`, info); a symlink found in a folder
-walk is never followed and, unless its target was scanned anyway, is `FILE-NOT-REGULAR` at warn; over 2 MB: the first 2 MB is scanned, block for an instruction file and warn for a config file;
+walk is never followed and, unless its target was scanned anyway, is `FILE-NOT-REGULAR` at warn; an instruction file over 2 MB: the first 2 MB is scanned (block); a config file is parsed whole, so it is read whole up to 8 MB, and past that it is block;
 a NUL byte in the first 8 KB: warn, and the text is scanned all the same;
 not valid UTF-8, undecodable bytes replaced (warn; a file with a UTF-16 byte-order mark is read
 as UTF-16 and as UTF-8, and a leading UTF-8 mark is dropped); a line over 4,000 characters in an

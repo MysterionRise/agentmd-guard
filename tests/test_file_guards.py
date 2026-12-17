@@ -124,11 +124,16 @@ class ReadGuardTests(Base):
         self.assertEqual(found.get("FILE-TOO-LARGE"), "block")
         self.assertIn("SIG-CFG", found)
 
-    def test_d6_oversize_config_file_warns(self):
-        """DEFECT D6: a settings.json of 2 MB + 1 byte. Now: FILE-TOO-LARGE info, CLEAN. Decided:
-        FILE-TOO-LARGE is warn for a config file (replaces SPEC §2 "skip with info: too large")."""
-        report = self.report("settings.json", b'{"note": "' + b"a" * (MAX + 1 - 12) + b'"}')
-        self.assertEqual(sev(report.findings).get("FILE-TOO-LARGE"), "warn")
+    def test_a_config_file_is_read_whole_up_to_its_own_cap_and_blocks_past_it(self):
+        """A config is parsed whole or not at all. One over 2 MB used to be cut there (FILE-TOO-LARGE warn), so
+        padding inside the object left its entries unparsed, unchecked and at warn. It is read up to
+        CONFIG_MAX_BYTES now: a block-level entry behind 2 MB of padding is found, and past that cap the
+        file is block, because nothing in it could be checked."""
+        report = self.report("settings.json", b'{"note": "' + b"a" * MAX + b'", ' + BLOCK_CFG.strip()[1:])
+        self.assertEqual(sev(report.findings), {"CFG-BASEURL": "block"})
+        self.assertIsNotNone(report.sha256)
+        over = self.report(os.path.join("b", "settings.json"), b'{"note": "' + b"a" * guard.CONFIG_MAX_BYTES + b'"}')
+        self.assertEqual((sev(over.findings).get("FILE-TOO-LARGE"), over.verdict, over.sha256), ("block", "BLOCK", None))
 
     def test_nul_probe_covers_exactly_the_first_8_kb(self):
         """SPEC §2: a NUL in the first 8 KB is FILE-BINARY; one byte later the file is scanned like any other."""
@@ -225,12 +230,21 @@ class ReadGuardTests(Base):
                              ("skipped", None, {"FILE-UNREADABLE": "info"}))
 
     @unittest.skipIf(not POSIX or ROOT, "needs POSIX permission bits and a non-root user")
-    def test_file_without_read_permission_is_unreadable_info(self):
+    def test_file_without_read_permission_is_unreadable_warn(self):
+        """A file that is there and cannot be read was not inspected: warn, where a missing path is info. It was
+        info too, so a hook target the scanner could not open passed both events without a word."""
         path = self.write("AGENTS.md", PAYLOAD)
         os.chmod(path, 0)
         self.addCleanup(os.chmod, path, 0o600)
         report = guard.scan_file(path, None, True)
-        self.assertEqual((report.kind, sev(report.findings)), ("skipped", {"FILE-UNREADABLE": "info"}))
+        self.assertEqual((report.kind, report.verdict, sev(report.findings)), ("skipped", "WARN", {"FILE-UNREADABLE": "warn"}))
+
+    def test_any_other_error_on_an_existing_file_is_unreadable_warn(self):
+        """EIO, EMFILE and the like on open: the file exists, so the same warn as a permission error."""
+        path = self.write("AGENTS.md", PAYLOAD)
+        with mock.patch.object(guard.os, "open", side_effect=OSError(5, "Input/output error")):
+            report = guard.scan_file(path, None, True)
+        self.assertEqual((report.kind, sev(report.findings)), ("skipped", {"FILE-UNREADABLE": "warn"}))
 
     def test_directory_passed_as_a_file_is_not_regular(self):
         folder = os.path.dirname(self.write(os.path.join("AGENTS.md", "inner.txt")))
@@ -456,12 +470,22 @@ class DiscoveryTests(Base):
         self.assertEqual(self.found(), ["AGENTS.md/CLAUDE.md"])
 
     @unittest.skipIf(not POSIX or ROOT, "needs POSIX permission bits and a non-root user")
-    def test_unreadable_folder_does_not_abort_the_walk(self):
+    def test_unlistable_folder_is_reported_and_does_not_abort_the_walk(self):
+        """A folder the walk may not list was skipped in silence, and a scan of nothing but that folder said
+        CLEAN, exit 0. It is a warn-level report now: not listed is not "no agent files here"."""
         self.tree("a/AGENTS.md", "locked/AGENTS.md", "z/AGENTS.md")
         locked = os.path.join(self.work, "locked")
         os.chmod(locked, 0)
         self.addCleanup(os.chmod, locked, 0o700)
-        self.assertEqual(self.found(), ["a/AGENTS.md", "z/AGENTS.md"])
+        self.assertEqual(self.found(), ["a/AGENTS.md", "locked", "z/AGENTS.md"])
+        for target, count in ((locked, 1), (self.work, 3)):
+            code, files, proc = self.scan(target)
+            rows = [sev(f["findings"]) for f in files if os.path.basename(f["path"]) == "locked"]
+            self.assertEqual((code, len(files), rows), (1, count, [{"FILE-UNREADABLE": "warn"}]), proc.stdout)
+        human = self.cli("scan", locked)
+        self.assertEqual(human.returncode, 1)
+        self.assertIn("folder cannot be listed, nothing under it was scanned", human.stdout)
+        self.assertNotIn("no agent files found", human.stdout)
 
     def test_known_35_discovery_ignores_case(self):
         """KNOWN #35: Claude.md and agents.md in a walked folder are not discovered; on macOS and

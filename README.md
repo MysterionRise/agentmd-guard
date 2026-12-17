@@ -125,11 +125,12 @@ and the paths found and not found.
 | 0 | CLEAN: no warn or block findings in any scanned file |
 | 1 | WARN: read the flagged lines before starting an agent |
 | 2 | BLOCK: do not start an agent here; move or delete the file, then run `state` |
-| 3 | usage error, or every path you named was unreadable or skipped |
+| 3 | usage error, or every path you named was missing or skipped |
 
-The code is the maximum across all scanned files. A missing or unreadable path
-beside scannable ones is an `info` finding and never hides a BLOCK. A folder with
-no agent files is CLEAN, exit 0. `--fail-on block` makes a WARN exit 0 as well: it
+The code is the maximum across all scanned files. A missing path beside scannable
+ones is an `info` finding and never hides a BLOCK. A file or folder that is there
+and cannot be read was not inspected, so it is a WARN and never exit 0. A folder
+that was listed and holds no agent files is CLEAN, exit 0. `--fail-on block` makes a WARN exit 0 as well: it
 is still printed, it just does not fail the run. `--json` carries the exit code as
 `summary.exit_code`.
 
@@ -499,10 +500,11 @@ reaches block only through the combination.
 
 | Rule | Meaning | Severity |
 |---|---|---|
-| `FILE-UNREADABLE` | missing or unreadable path | info |
+| `FILE-UNREADABLE` | a path that is missing, or a link that leads nowhere | info |
+| `FILE-UNREADABLE` | a file that is there and cannot be read, or a folder that cannot be listed (nothing under it was scanned) | warn |
 | `FILE-NOT-REGULAR` | directory, FIFO, device or socket; never opened | info; warn for a symlink met in a folder walk, which is not followed (name it to scan it) |
 | `FILE-LINK` | a symlink you named, or one of the hook's or `state`'s files, read through to the regular file it points to | info |
-| `FILE-TOO-LARGE` | over 2 MB; the first 2 MB is scanned and the file is never CLEAN | block for an instruction file, warn for a config file |
+| `FILE-TOO-LARGE` | an instruction file over 2 MB (the first 2 MB is scanned), or a config file over 8 MB (a config is parsed whole, so up to 8 MB it is read whole) | block |
 | `FILE-BINARY` | a NUL byte in the first 8 KB; the text is scanned all the same | warn |
 | `FILE-ENCODING` | not valid UTF-8; undecodable bytes were replaced | warn |
 | `FILE-ERROR` | the scanner failed on this file, so it was not fully checked; the other files are still scanned | block |
