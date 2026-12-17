@@ -26,6 +26,14 @@ Rule ids are named, never their trigger phrases: see `docs/rules.md` for those.
 
 ### Fixed
 
+- `CFG-HOOK` reads every key a host takes a hook's command from, not only `command`: `bash` and
+  `powershell` (GitHub Copilot's hook files), `exec`, and the Windows forms. An entry with its
+  command under another key gave no finding in the flat layout, and a harmless `command` beside a
+  download-and-run under another key was a warn that showed only the harmless one. The worst key
+  is the one reported. A hook that runs no command (`http`, `prompt`, `agent`) now says where it
+  goes or what it asks instead of "no command": the host of an `http` hook, with a note when it
+  is off the allow-list, or the first 80 characters of the text. `make corpus` (930 files): no
+  finding changes.
 - Three one-word ways to turn a BLOCK into CLEAN are closed. `make corpus` (925 real agent files):
   697 CLEAN / 228 WARN / 0 BLOCK before and after, no file changes verdict; the public corpus pins
   are unchanged.

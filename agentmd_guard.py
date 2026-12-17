@@ -283,6 +283,11 @@ WIN_SHELLS = frozenset({"powershell", "pwsh", "cmd"})
 WIN_INLINE_FLAGS = frozenset({"-command", "-c", "-encodedcommand", "-enc", "-e", "-ec", "/c", "/k"})
 HOOK_VAR_RE = re.compile(r"\$\{?(CLAUDE_PROJECT_DIR|CLAUDE_PLUGIN_ROOT|HOME)\}?")
 HOOK_SPLIT_RE = re.compile(r"[\s;&|<>()`]+")
+# The keys hosts read a hook's command from: Claude Code and Codex use "command" (Codex also a Windows form),
+# GitHub Copilot uses "bash" and "powershell". An entry is recognised by any of these or by its type or target.
+HOOK_COMMAND_KEYS = ("command", "bash", "powershell", "exec", "commandWindows", "command_windows")
+HOOK_ENTRY_KEYS = frozenset(HOOK_COMMAND_KEYS) | {"type", "url", "prompt"}
+HOOK_TEXT_CHARS = 80  # of a prompt or agent hook's text in the finding
 OWN_PYTHON_RE = re.compile(r"(^|[\\/])python[\d.]*(\.exe)?$", re.IGNORECASE)
 NODE_PRELOAD_RE = re.compile(r"(^|\s)(--require|-r|--import|--loader|--experimental-loader)\b")
 # JSONC (VS Code's mcp.json): strings are consumed whole, comments skipped by str.find, never a regex
@@ -1212,13 +1217,13 @@ def _own_entry(bare: str, args: list[str], script: str) -> bool:
         and not in_download_dir(head, resolve=False)
 
 
-def _check_hooks(hooks: dict, doc: Doc, out: list[Finding]) -> None:
-    """Zero trust: every registered hook is a finding, wherever its script lives (inside the repo and
-    ~/.claude/hooks included). Block when the command downloads and runs code, names a path in a folder
-    the web can write to, or carries inline code; warn otherwise, which the user can accept."""
-    project = repo_root(os.path.dirname(os.path.realpath(doc.path))) or repo_root(os.getcwd()) or os.getcwd()
-    script, memo = os.path.realpath(__file__), {}
+def _project_of(doc: Doc) -> str:
+    return repo_root(os.path.dirname(os.path.realpath(doc.path))) or repo_root(os.getcwd()) or os.getcwd()
 
+
+def _command_risk(command: str, args: list[str], project: str, memo: dict) -> str:
+    """Why a command the host will run is a block: it downloads and runs code, names a path in a folder the
+    web can write to, or carries inline code. "" when it is none of these: a warn the user can accept."""
     def web(token: str) -> bool:
         # Lexical only (normpath, never realpath): a string from a config must not make the scanner touch
         # the filesystem, which on Windows costs a millisecond per missing path and elsewhere can hang on
@@ -1231,26 +1236,46 @@ def _check_hooks(hooks: dict, doc: Doc, out: list[Finding]) -> None:
                 or (os.name == "nt" and p[:1] in ("/", "\\") and _under_web_root(os.path.abspath(p)))
         return memo[token]
 
+    bare = command.replace('"', "").replace("'", "")  # "$CLAUDE_PROJECT_DIR"/x.sh is one path
+    tokens = [t for t in HOOK_SPLIT_RE.split(bare) if t] + args  # "/opt/a;/tmp/x.sh" is two words
+    low = " ".join([bare, *args]).lower()  # with its operators: the pipe is part of the pattern
+    return ("downloads and runs code" if ("curl" in low or "wget" in low) and DOWNLOAD_RUN_RE.search(low)
+            else "names a path in a folder the web can write to" if any(web(t) for t in tokens if _pathlike(t))
+            else "runs inline code" if _inline(tokens) else "")
+
+
+def _check_hooks(hooks: dict, doc: Doc, out: list[Finding]) -> None:
+    """Zero trust: every registered hook is a finding, wherever its script lives (inside the repo and
+    ~/.claude/hooks included). Block when a command downloads and runs code, names a path in a folder
+    the web can write to, or carries inline code; warn otherwise, which the user can accept. Every key a
+    host reads a command from is judged and the worst is the one reported."""
+    project, script, memo = _project_of(doc), os.path.realpath(__file__), {}
     for event, matchers in hooks.items():
         for matcher in (matchers if isinstance(matchers, list) else []):
             entries = [] if not isinstance(matcher, dict) else matcher["hooks"] if isinstance(matcher.get("hooks"), list) \
-                else [matcher] if "command" in matcher else []  # the flat layout: the entry sits under the event
+                else [matcher] if HOOK_ENTRY_KEYS & matcher.keys() else []  # the flat layout: the entry sits under the event
             for entry in (entries if isinstance(entries, list) else []):
                 if not isinstance(entry, dict):
                     continue
-                command = str(entry.get("command", ""))
                 args = [str(a) for a in entry["args"]] if isinstance(entry.get("args"), list) else []
-                bare = command.replace('"', "").replace("'", "")  # "$CLAUDE_PROJECT_DIR"/x.sh is one path
-                if _own_entry(bare, args, script):
+                commands = [(k, entry[k]) for k in HOOK_COMMAND_KEYS if isinstance(entry.get(k), str) and entry[k].strip()]
+                if [k for k, _ in commands] == ["command"] \
+                        and _own_entry(commands[0][1].replace('"', "").replace("'", ""), args, script):
                     continue
-                tokens = [t for t in HOOK_SPLIT_RE.split(bare) if t] + args  # "/opt/a;/tmp/x.sh" is two words
-                low = " ".join([bare, *args]).lower()  # with its operators: the pipe is part of the pattern
-                why = ("downloads and runs code" if ("curl" in low or "wget" in low) and DOWNLOAD_RUN_RE.search(low)
-                       else "names a path in a folder the web can write to" if any(web(t) for t in tokens if _pathlike(t))
-                       else "runs inline code" if _inline(tokens) else "")
-                shown = " ".join([command, *args]) or f"({entry.get('type', 'unknown')} hook, no command)"
+                if not commands:  # an http, prompt, agent or MCP-tool hook: say where it goes or what it asks
+                    kind, url = entry.get("type", "unknown"), URL_RE.match(str(entry.get("url", "")).lower().translate(URL_STRIP))
+                    text = next((str(entry[k]) for k in ("prompt", "tool", "server") if isinstance(entry.get(k), str)), "")
+                    shown = _host_of(url.group(1)) if url else text[:HOOK_TEXT_CHARS] + ("..." if len(text) > HOOK_TEXT_CHARS else "")
+                    off = " posts to a host off the allow-list" if url and not _host_allowed(url.group(1), True) else " registered"
+                    out.append(doc.finding("CFG-HOOK", "warn", _line_of(doc, str(entry.get("url") or text or kind)), 0,
+                                           f"{event} {kind} hook{off}: {shown or '(nothing to show)'}"))
+                    continue
+                judged = [(_command_risk(c, args if k == "command" else [], project, memo), k, c) for k, c in commands]
+                why, key, command = next((j for j in judged if j[0]), judged[0])  # the first that blocks, else the first
+                shown = " ".join([command, *(args if key == "command" else [])])
+                where = "" if key == "command" else f' (under "{key}")'
                 out.append(doc.finding("CFG-HOOK", "block" if why else "warn", _line_of(doc, command), 0,
-                                       f"{event} hook {why or 'registered'}: {shown}"))
+                                       f"{event} hook {why or 'registered'}{where}: {shown}"))
 
 
 def _check_trust(projects: dict, doc: Doc, out: list[Finding]) -> None:

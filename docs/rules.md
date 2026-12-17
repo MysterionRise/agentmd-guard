@@ -225,8 +225,12 @@ Codex `sandbox_workspace_write.network_access` set to true is the same rule at w
   resolved first), or carries inline code anywhere in the command: a shell given its command
   flag, alone or in a cluster; an interpreter or the macOS script runner given an inline-code
   flag; PowerShell given a command or encoded command; the Windows command processor given its
-  run switch. The only entry not reported is this script's own, exactly as `hook --install`
-  writes it.
+  run switch. Every key a host reads a command from is judged and the worst one is reported:
+  `command`, `bash`, `powershell`, `exec`, `commandWindows`, `command_windows`. A hook that runs
+  no command is a warn that says where it goes or what it asks: an `http` hook shows its host
+  (never the path or query) and says so when that host is off the allow-list, a `prompt` or
+  `agent` hook shows the first 80 characters of its text. The only entry not reported is this
+  script's own, exactly as `hook --install` writes it, with no other command beside it.
 - `CFG-MCP-ALL`: `enableAllProjectMcpServers` set to true, or a top-level `enabledMcpjsonServers`
   that lists servers (the same approval, by name). Warn.
 - `CFG-TRUST-DL`: a `~/.claude.json` project entry with the trust dialog accepted, or a Codex
