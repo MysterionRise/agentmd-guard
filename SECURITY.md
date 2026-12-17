@@ -31,8 +31,9 @@ payloads or working bypasses in public issues.
   else can write, outside every web-writable folder; an entry applies to one config file and one
   rule, either for exactly the recorded SHA-256 of the file and one line, or for exactly the
   recorded digest of the key path and value its finding is about, and only to a warn-level
-  `CFG-*` finding; or, in an instruction file, to a warn-level `SIG-*` finding on a line with
-  exactly the recorded text.
+  `CFG-*` finding (for anything that runs a command, the file's environment tables are part of
+  that content); or, in an instruction file, to a warn-level `SIG-*` finding whose paragraph or
+  fenced block has exactly the recorded text.
   Anything that makes an entry silence a block-level finding, a different file or changed
   content, or that gets a file failing those conditions read, is in scope. An earlier agent
   session writing the allowlist itself is the stated limit of the design, not a bypass: that is
