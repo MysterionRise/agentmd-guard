@@ -6,6 +6,12 @@ Rule ids are named, never their trigger phrases: see `docs/rules.md` for those.
 
 ## [Unreleased]
 
+### Changed
+
+- The line limit on `agentmd_guard.py` is a drift alarm at 3,000 lines, not a budget (`CLAUDE.md`,
+  `CONTRIBUTING.md`, `tests/test_hygiene.py`). At 2,200 it had started to size fixes by the lines
+  left. One file, standard library only and tables at the top are unchanged.
+
 ## [0.3.1] - 2026-12-16
 
 Report-quality and output-hygiene fixes before the repository goes public. No new rules. The

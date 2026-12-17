@@ -15,7 +15,8 @@ is as valuable as code: use the issue template and paste the escaped `--json` ex
   folder of real agent files reporting BLOCK 0; put the CLEAN/WARN counts in the changelog.
 - Documentation names rule ids, not trigger phrases; `docs/rules.md` is the one place for those,
   one rule family per heading, and the self-scan test keeps the repo's own docs below BLOCK.
-- One file; regex tables stay at the top, in one place. The hygiene test trips at 2,200 lines.
+- One file; regex tables stay at the top, in one place. The hygiene test trips at 3,000 lines: a
+  drift alarm, not a budget, so a rule row and its test will not run into it.
 - Issue numbers start at #18, and a few numbers lead nowhere: the repository was recreated on
   2026-12-16 with every issue at its old number, but pull requests (#78 and #79 among them) could
   not be moved, and #1 to #17 belonged to a different project.
