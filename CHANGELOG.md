@@ -6,6 +6,24 @@ Rule ids are named, never their trigger phrases: see `docs/rules.md` for those.
 
 ## [Unreleased]
 
+### Added
+
+- Config rows for settings that silence hooks or run code, all CLEAN until now. `state` on a
+  developer machine shows no new finding; `make corpus` (924 files) goes from 697 CLEAN / 227 WARN
+  to 694 / 230, BLOCK 0: three local settings files with a shell-wrapper permission entry.
+  - `disableAllHooks` is `CFG-BYPASS` at block: a settings file that sets it switches every hook
+    off, this scanner's included, so only `scan` and `state` can tell you. `allowManagedHooksOnly`
+    is the same rule at warn.
+  - Environment variables that make every shell or program the agent starts load a file first
+    are `CFG-HELPER` at block; the ones that change the search path or how git and ssh run are
+    `CFG-HELPER` at warn, which you can accept. Both apply under a Claude Code `env` table and
+    under Codex's `shell_environment_policy.set`. `docs/rules.md` lists the names.
+  - `enabledMcpjsonServers` with servers in it is `CFG-MCP-ALL` (warn): the same approval as
+    `enableAllProjectMcpServers`, by name.
+  - A `permissions.allow` entry that lets a shell run whatever it is handed is `CFG-BYPASS` at
+    warn, which you can accept. It grants as much as the entries that allow the whole tool
+    (block), but Claude Code writes it itself when you answer "don't ask again" for a bash command.
+
 ### Fixed
 
 - Three one-word ways to turn a BLOCK into CLEAN are closed. `make corpus` (925 real agent files):

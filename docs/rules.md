@@ -190,7 +190,13 @@ forms, `ANTHROPIC_CUSTOM_HEADERS` (value redacted), `HTTP_PROXY`, `HTTPS_PROXY`,
 moves where the agent and its hooks look for their settings. A
 top-level `apiKeyHelper` (value redacted), or `NODE_OPTIONS` carrying a preload flag
 (`--require`, `-r`, `--import`, `--loader`, `--experimental-loader`), is `CFG-HELPER` (block).
-Other `NODE_OPTIONS` values are not reported. In a Codex
+Other `NODE_OPTIONS` values are not reported. A variable that makes every shell or program the agent
+starts load a file first is `CFG-HELPER` (block): `BASH_ENV`, `LD_PRELOAD`, `DYLD_INSERT_LIBRARIES`,
+`PYTHONSTARTUP`. One that changes where programs and modules are found, or how git and ssh run, is
+`CFG-HELPER` at warn, which you can accept: `PATH`, `PYTHONPATH`, `NODE_PATH`, `LD_LIBRARY_PATH`,
+`DYLD_LIBRARY_PATH`, `PERL5OPT`, `RUBYOPT`, `GIT_EXEC_PATH`, `GIT_SSH`, `GIT_SSH_COMMAND`,
+`GIT_ASKPASS`, `SSH_ASKPASS`. Both lists apply under a Claude Code `env` table and under Codex's
+`shell_environment_policy.set`; a server's own `env` table is that server's business. In a Codex
 config, `chatgpt_base_url` or any key ending in `base_url` whose host is not under `openai.com` or
 `chatgpt.com` is `CFG-BASEURL`; a localhost address counts too, a key under a server's own `env`
 table does not.
@@ -199,8 +205,14 @@ table does not.
 
 `permissions.defaultMode` set to `bypassPermissions`, `sandbox.allowUnsandboxedCommands` set to
 true, `approval_policy` set to `never`, `sandbox_mode` set to its full-access value, or a
-`permissions.allow` entry that grants every shell command: exactly `Bash`, `Bash(*)`, `Bash(**)`
-or `Bash(:*)`. Block. A scoped entry such as `Bash(git status)` is ordinary and not reported.
+`permissions.allow` entry that grants every shell command: exactly `*`, `Bash`, `Bash(*)`, `Bash(**)`
+or `Bash(:*)`. Block. An entry that lets a shell run whatever it is handed (`bash`, `sh`, `zsh`,
+`dash` or `eval`, with or without `-c`, followed by `:*` or ` *`) comes to the same and is warn,
+which you can accept: Claude Code writes such an entry itself when you answer "don't ask again"
+for a bash command. A scoped entry such as `Bash(git status)` or `Bash(bash scripts/build.sh)` is
+ordinary and not reported.
+`disableAllHooks` set to true is block: it switches every hook off, this scanner's included.
+`allowManagedHooksOnly` set to true is warn: as a managed setting it stops user and project hooks.
 Codex `sandbox_workspace_write.network_access` set to true is the same rule at warn.
 
 ## Config checks: hooks, project servers, trust, parsing (CFG-HOOK, CFG-MCP-ALL, CFG-TRUST-DL, CFG-UNPARSEABLE)
@@ -215,7 +227,8 @@ Codex `sandbox_workspace_write.network_access` set to true is the same rule at w
   flag; PowerShell given a command or encoded command; the Windows command processor given its
   run switch. The only entry not reported is this script's own, exactly as `hook --install`
   writes it.
-- `CFG-MCP-ALL`: `enableAllProjectMcpServers` set to true. Warn.
+- `CFG-MCP-ALL`: `enableAllProjectMcpServers` set to true, or a top-level `enabledMcpjsonServers`
+  that lists servers (the same approval, by name). Warn.
 - `CFG-TRUST-DL`: a `~/.claude.json` project entry with the trust dialog accepted, or a Codex
   project entry with its trust level set to trusted, for a folder under `~/Downloads`,
   `~/Desktop`, or the home folder itself. Warn.

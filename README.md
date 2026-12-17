@@ -493,10 +493,10 @@ reaches block only through the combination.
 | `CFG-BASEURL` | Claude Code base URL (also Bedrock and Vertex), custom-headers, proxy and extra-CA variables under `env`, in any letter case, and certificate checks switched off; any Codex base URL key whose host is not OpenAI's | block |
 | `CFG-TOKEN` | Claude Code auth token and API key variables under `env` (value redacted) | block |
 | `CFG-HOME` | a home or config-folder variable under `env`: it moves where the agent and its hooks look for their settings | block |
-| `CFG-HELPER` | the API key helper setting (value redacted), or a Node options variable that preloads code | block |
-| `CFG-BYPASS` | Claude Code's permission-bypass default mode or unsandboxed-commands switch, or a permission entry that allows every shell command; Codex approval policy set to never ask, or sandbox mode set to its full-access value | block; warn for Codex sandbox network access |
+| `CFG-HELPER` | the API key helper setting (value redacted), a Node options variable that preloads code, or an environment variable that makes every shell or program load a file first | block; warn for a variable that changes the search path or how git and ssh run |
+| `CFG-BYPASS` | Claude Code's permission-bypass default mode or unsandboxed-commands switch, a permission entry that allows every shell command, or the setting that switches every hook off; Codex approval policy set to never ask, or sandbox mode set to its full-access value | block; warn for a permission entry that lets a shell run whatever it is handed, for Codex sandbox network access and for the managed-hooks-only setting |
 | `CFG-HOOK` | every registered hook, wherever its script lives (this script's own entry excepted) | warn, which you can accept; block when the command downloads and runs code, names a path in a folder the web can write to, or carries inline code |
-| `CFG-MCP-ALL` | the setting that auto-approves every project MCP server | warn |
+| `CFG-MCP-ALL` | the setting that auto-approves every project MCP server, or the one that approves them by name | warn |
 | `CFG-TRUST-DL` | a Claude Code or Codex project marked trusted under `~/Downloads`, `~/Desktop` or `~` itself | warn |
 | `CFG-UNPARSEABLE` | the file does not parse (JSON is retried as JSONC first: a file that parses only that way is still checked and gets an info); only the line and column are reported. Nesting deeper than 64 levels is checked down to that level | warn; block when the nesting is too deep for the parser, so nothing was checked |
 

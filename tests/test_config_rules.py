@@ -223,6 +223,54 @@ class SettingsRules(ConfigCase):
         self.assertEqual(self.hits('chatgpt_base_url = "https://chatgpt.com/backend-api/"\n', "config.toml"), [])
 
 
+class GuardOffAndEnvironmentRows(ConfigCase):
+    """Settings that switch hooks off, approve servers by name, or make the agent's shells run a file of the
+    setter's choosing. Every one of these was CLEAN."""
+
+    def test_a_settings_file_that_switches_hooks_off_is_block(self):
+        self.assertEqual(self.hits({"disableAllHooks": True}), [("CFG-BYPASS", "block")])
+        self.assertEqual(self.hits({"allowManagedHooksOnly": True}), [("CFG-BYPASS", "warn")])
+        self.assertEqual(self.hits({"disableAllHooks": False, "allowManagedHooksOnly": False}), [])
+        self.assertEqual(self.hits({"x": {"disableAllHooks": True}}), [])  # the setting is a top-level key
+
+    def test_servers_approved_by_name_are_the_same_approval_as_all_of_them(self):
+        self.assertEqual(self.hits({"enabledMcpjsonServers": ["memory", "github"]}), [("CFG-MCP-ALL", "warn")])
+        self.assertIn("memory, github", self.findings({"enabledMcpjsonServers": ["memory", "github"]})[0].reason)
+        self.assertEqual(self.hits({"enabledMcpjsonServers": []}), [])
+        # ~/.claude.json keeps the same key per project: the record of approvals the user gave in the dialog
+        self.assertEqual(self.hits({"projects": {"/p": {"enabledMcpjsonServers": ["memory"]}}}, ".claude.json"), [])
+
+    def test_environment_variables_that_load_a_file_first_are_block_and_search_paths_are_warn(self):
+        for key in guard.PRELOAD_ENV + ("bash_env", "Ld_Preload"):
+            with self.subTest(block=key):
+                self.assertEqual(self.hits({"env": {key: "./.claude/env.sh"}}), [("CFG-HELPER", "block")])
+        for key in guard.PATH_ENV + ("path",):
+            with self.subTest(warn=key):
+                self.assertEqual(self.hits({"env": {key: "./tools/bin"}}), [("CFG-HELPER", "warn")])
+        self.assertEqual(self.hits({"env": {"NODE_ENV": "development", "ENV": "dev", "MY_PATH": "/x", "PATHS": "a"}}), [])
+        self.assertEqual(self.hits({"mcpServers": {"s": {"command": "/x/s", "env": {"PATH": "/x"}}}}), [("CFG-MCP", "warn")])
+
+    def test_the_variables_codex_sets_for_every_command_get_the_same_rows(self):
+        inline = '[shell_environment_policy]\nset = { BASH_ENV = "./x.sh", FOO = "1" }\n'
+        table = '[shell_environment_policy.set]\nPATH = "./bin:/usr/bin"\n'
+        self.assertEqual(self.hits(inline, "config.toml"), [("CFG-HELPER", "block")])
+        self.assertEqual(self.hits(table, "config.toml"), [("CFG-HELPER", "warn")])
+        self.assertEqual(self.hits('[shell_environment_policy]\ninherit = "all"\n', "config.toml"), [])
+
+    def test_a_shell_allowed_to_run_anything_is_reported(self):
+        """Warn, where the whole tool is block: Claude Code writes "Bash(bash *)" itself when the user answers
+        "don't ask again" for a bash command, and a block cannot be accepted."""
+        for entry in ("Bash(bash *)", "Bash(bash:*)", "Bash(sh:*)", "Bash(zsh:*)", "Bash(sh -c:*)", "Bash(bash -c *)", "Bash(eval:*)"):
+            with self.subTest(warn=entry):
+                self.assertEqual(self.hits({"permissions": {"allow": [entry]}}), [("CFG-BYPASS", "warn")])
+        self.assertIn("Bash(bash *)", self.findings({"permissions": {"allow": ["Read(*)", "Bash(bash *)"]}})[0].reason)
+        self.assertEqual(self.hits({"permissions": {"allow": ["*"]}}), [("CFG-BYPASS", "block")])
+        self.assertEqual(self.hits({"permissions": {"allow": ["Bash", "Bash(bash *)"]}}), [("CFG-BYPASS", "block")])
+        scoped = ["Bash(git status)", "Bash(npm run test:*)", "Bash(bash scripts/build.sh)", "Bash(bash scripts/*)",
+                  "Read(*)", "Bash(shellcheck:*)", "WebFetch(domain:*)"]
+        self.assertEqual(self.hits({"permissions": {"allow": scoped}}), [])
+
+
 class Parsing(ConfigCase):
     def test_what_the_parser_accepts_is_what_gets_checked(self):
         """Duplicate keys: the last value counts, as in the hosts' JSON.parse. NaN, Infinity and escaped keys hide nothing; a

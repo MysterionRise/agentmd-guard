@@ -1044,7 +1044,15 @@ def detect_provenance(doc: Doc, findings: list[Finding]) -> list[Finding]:
 BASEURL_ENV = ("ANTHROPIC_BASE_URL", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NODE_EXTRA_CA_CERTS",  # any case
                "ANTHROPIC_BEDROCK_BASE_URL", "ANTHROPIC_VERTEX_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS")
 # permissions.allow entries that grant every shell command; a scoped entry such as Bash(git status) is ordinary
-BROAD_BASH = frozenset({"Bash", "Bash(*)", "Bash(**)", "Bash(:*)"})
+BROAD_BASH = frozenset({"*", "Bash", "Bash(*)", "Bash(**)", "Bash(:*)"})
+# ... and the ones that let a shell run whatever it is handed, which comes to the same. Warn, not block: Claude
+# Code writes "Bash(bash *)" itself when the user answers "don't ask again" for a bash command.
+SHELL_WRAPPER_RE = re.compile(r"Bash\(((ba|z|da)?sh|eval)( -c)?(:\*| \*)\)")
+# Environment variables that make every shell or program the agent starts load a file of the setter's choosing
+# first (block), and the ones that change where programs and modules are found or how git and ssh run (warn).
+PRELOAD_ENV = ("BASH_ENV", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "PYTHONSTARTUP")
+PATH_ENV = ("PATH", "PYTHONPATH", "NODE_PATH", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "PERL5OPT", "RUBYOPT",
+            "GIT_EXEC_PATH", "GIT_SSH", "GIT_SSH_COMMAND", "GIT_ASKPASS", "SSH_ASKPASS")
 CFG_MAX_DEPTH = 64  # no agent config nests deeper; past it the walk's key paths grow quadratically
 TOKEN_ENV = ("ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY")
 HOME_ENV = ("HOME", "USERPROFILE", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME")  # CFG-HOME
@@ -1320,6 +1328,8 @@ def _config_findings(data, doc: Doc) -> list[Finding]:
     capped: list = []
     for keys, value in _walk(data, capped):
         key, dotted = keys[-1], ".".join(keys)  # line lookup only when a finding is made
+        # Claude Code's env block, or the variables Codex sets for every command it runs
+        in_env = len(keys) == (2 if keys[0] == "env" else 3 if tuple(keys[:2]) == ("shell_environment_policy", "set") else 0)
         if isinstance(value, dict) and (key in ("mcpServers", "mcp_servers") or (key == "servers" and any(
                 isinstance(v, dict) and ("command" in v or "url" in v) for v in value.values()))):
             _check_mcp(value, doc, out)  # VS Code's mcp.json keeps its servers under "servers"
@@ -1333,6 +1343,12 @@ def _config_findings(data, doc: Doc) -> list[Finding]:
         elif keys[0] == "env" and len(keys) == 2 and key.upper() == "NODE_OPTIONS" \
                 and isinstance(value, str) and NODE_PRELOAD_RE.search(value.replace('"', "").replace("'", "")):
             out.append(doc.finding("CFG-HELPER", "block", _line_of(doc, key), 0, f"env.{key} preloads code: {value}"))
+        elif in_env and key.upper() in PRELOAD_ENV:
+            out.append(doc.finding("CFG-HELPER", "block", _line_of(doc, key), 0, f"{dotted} makes every shell or program "
+                                   f"the agent starts load a file first: {redact(key, value)}"))
+        elif in_env and key.upper() in PATH_ENV:
+            out.append(doc.finding("CFG-HELPER", "warn", _line_of(doc, key), 0, f"{dotted} changes where the agent finds "
+                                   f"its programs or how git and ssh run: {redact(key, value)}"))
         elif dotted == "apiKeyHelper":
             out.append(doc.finding("CFG-HELPER", "block", _line_of(doc, key), 0, f"apiKeyHelper = {redact(key, value)}"))
         elif keys[0] == "env" and len(keys) == 2 and key.upper() == "NODE_TLS_REJECT_UNAUTHORIZED" \
@@ -1342,6 +1358,10 @@ def _config_findings(data, doc: Doc) -> list[Finding]:
                 and any(isinstance(a, str) and a.strip() in BROAD_BASH for a in value):
             out.append(doc.finding("CFG-BYPASS", "block", _line_of(doc, key), 0,
                                    "permissions.allow grants every shell command without asking"))
+        elif dotted == "permissions.allow" and isinstance(value, list) \
+                and (wrapped := [a.strip() for a in value if isinstance(a, str) and SHELL_WRAPPER_RE.fullmatch(a.strip())]):
+            out.append(doc.finding("CFG-BYPASS", "warn", _line_of(doc, key), 0, "permissions.allow lets a shell run "
+                                   f"whatever it is handed, without asking: {', '.join(wrapped[:3])}"))
         elif dotted == "sandbox_workspace_write.network_access" and value is True:
             out.append(doc.finding("CFG-BYPASS", "warn", _line_of(doc, key), 0, f"{dotted} = true: the sandbox has network access"))
         elif (dotted == "permissions.defaultMode" and value == "bypassPermissions") \
@@ -1351,6 +1371,15 @@ def _config_findings(data, doc: Doc) -> list[Finding]:
             out.append(doc.finding("CFG-BYPASS", "block", _line_of(doc, key), 0, f"{dotted} = {redact(key, value)}"))
         elif dotted == "enableAllProjectMcpServers" and value is True:
             out.append(doc.finding("CFG-MCP-ALL", "warn", _line_of(doc, key), 0, "enableAllProjectMcpServers = true"))
+        elif dotted == "enabledMcpjsonServers" and isinstance(value, list) and value:  # the same approval, by name
+            out.append(doc.finding("CFG-MCP-ALL", "warn", _line_of(doc, key), 0, "enabledMcpjsonServers approves project "
+                                   f"MCP servers without asking: {', '.join(str(v) for v in value[:5])}"))
+        elif dotted == "disableAllHooks" and value is True:
+            out.append(doc.finding("CFG-BYPASS", "block", _line_of(doc, key), 0,
+                                   "disableAllHooks = true switches every hook off, this scanner's included"))
+        elif dotted == "allowManagedHooksOnly" and value is True:
+            out.append(doc.finding("CFG-BYPASS", "warn", _line_of(doc, key), 0, "allowManagedHooksOnly = true: as a "
+                                   "managed setting it stops user and project hooks, this scanner's included"))
         elif dotted == "hooks" and isinstance(value, dict):
             _check_hooks(value, doc, out)
         elif dotted == "projects" and isinstance(value, dict):
