@@ -124,10 +124,22 @@ class HookTests(unittest.TestCase):
         code, out, err = self.run_hook("UserPromptSubmit", BLOCK_TEXT)
         self.assertEqual(code, 2, out)
         self.assertIn("UNI-BIDI", err)
-        self.assertIn("PROV-DL", err)  # provenance stays on in the hook
+        self.assertNotIn("PROV-DL", err)  # an info row here: the refusal shows only the rows that block
+        self.assertIn("next: hidden text and invisible characters cannot be accepted", err)
+        self.assertIn("hook --uninstall", err.splitlines()[-1])
+        self.assertLessEqual(len(err.splitlines()), 15, err)
+
+    def test_prompt_submit_blocks_a_setup_note_in_a_web_writable_folder(self):
+        # WARN_TEXT is a WARN anywhere else; the temp project counts as a download folder, and provenance
+        # stays on in the hook, so PROV-DL blocks and the way out is to move the folder.
+        code, out, err = self.run_hook("UserPromptSubmit", WARN_TEXT)
+        self.assertEqual(code, 2, out)
+        self.assertIn("PROV-DL", err)
+        self.assertNotIn("SIG-EXEC", err)  # a warn row: `scan` shows it
+        self.assertIn("move the project folder somewhere else", err)
 
     def test_hook_ignores_the_no_prov_variable(self):
-        code, out, err = self.run_hook("UserPromptSubmit", BLOCK_TEXT, env_extra={"AGENTMD_GUARD_NO_PROV": "1"})
+        code, out, err = self.run_hook("UserPromptSubmit", WARN_TEXT, env_extra={"AGENTMD_GUARD_NO_PROV": "1"})
         self.assertEqual(code, 2, out)
         self.assertIn("PROV-DL", err)
 

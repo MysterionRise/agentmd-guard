@@ -98,6 +98,9 @@ python3 -I agentmd_guard.py hook --install               # Claude Code hooks: wa
     `.vscode/mcp.json`, `.gemini/settings.json`, `.roo/mcp.json`, `.kiro/settings/mcp.json`.
 
   `--all-md` adds every `*.md`.
+- When more than one file is scanned the last line is for the whole run:
+  `summary: 3 files: 1 BLOCK, 1 WARN, 1 CLEAN; worst: <path> (<rule ids>)`. The exit code is that
+  line's worst verdict, not the last file's.
 - Files ending in `.json` or `.toml` get the config checks (`CFG-*`) plus the
   hidden-Unicode scan; everything else gets the Unicode, hidden-comment,
   signature and provenance detectors.
@@ -241,7 +244,7 @@ What the hooks do:
 | Event | Behaviour |
 |---|---|
 | `SessionStart` | scans `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md`, `.claude/CLAUDE.md`, `.claude/settings*.json` and `.mcp.json` in the working directory and every ancestor up to `$HOME`, plus the `state` checks; on WARN or BLOCK prints one line for you (verdict, rule ids, the worst finding, a `review:` command to paste) and a rule-level sentence for the model; always exits 0. See "Reading the SessionStart line" below |
-| `UserPromptSubmit` | same scan on every prompt (no cache); BLOCK exits 2 and shows the findings, which stops the prompt; WARN prints nothing, since SessionStart already warned once |
+| `UserPromptSubmit` | same scan on every prompt (no cache); BLOCK exits 2, which stops the prompt, and shows only what blocks: the BLOCK files, their block rows, one `next:` line by cause and the command that turns the guard off; WARN prints nothing, since SessionStart already warned once |
 | `ConfigChange` | runs the config checks on the changed user, project or local settings file; a block-level finding exits 2, which keeps the change out of the running session. The file on disk is already modified by then: restore it from `settings.json.bak-*` or re-edit it |
 
 **Reading the SessionStart line.** Claude Code shows it as `SessionStart:startup

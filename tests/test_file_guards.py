@@ -589,8 +589,21 @@ class CommandLineTests(Base):
         self.assertEqual([line.split(":")[0] for line in lines], ["verdict", "worst", "next"])
         self.assertTrue(lines[0].startswith("verdict: BLOCK"), lines[0])
         lines = self.cli("scan", "--quiet", self.clean, self.missing).stdout.splitlines()
-        self.assertEqual([line.startswith("verdict: CLEAN") for line in lines], [True, True])
+        self.assertEqual([line.startswith("verdict: CLEAN") for line in lines[:2]], [True, True])
         self.assertEqual([line.endswith(p) for line, p in zip(lines, (self.clean, self.missing))], [True, True])
+        self.assertEqual(lines[2:], ["summary: 2 files: 2 CLEAN"])
+
+    def test_several_files_end_with_one_line_for_the_whole_run(self):
+        """The last file's verdict line is not the run's: a scan that ended on "verdict: WARN" exited 2, the
+        BLOCK long scrolled past. The last line now counts the verdicts and names the worst file and its rules;
+        one file needs no such line."""
+        for flags in ((), ("--quiet",)):
+            proc = self.cli("scan", *flags, self.block, self.clean, self.warn)
+            last = proc.stdout.splitlines()[-1]
+            self.assertEqual(proc.returncode, 2)
+            self.assertTrue(last.startswith("summary: 3 files: 1 BLOCK, 1 WARN, 1 CLEAN; worst: " + self.block + " ("), last)
+            self.assertIn("SIG-", last)
+        self.assertNotIn("summary:", self.cli("scan", self.block).stdout)
 
     def test_human_report_has_a_header_and_one_row_per_finding(self):
         """SPEC §3.1: a header line with the verdict, then L<line>  <severity>  <rule-id> per finding."""
@@ -670,7 +683,7 @@ class PathHygieneTests(Base):
                     proc = self.cli("scan", *flags, in_folder, as_file)
                     self.assertEqual((proc.returncode, proc.stderr), (2, ""))
                     self.assertNotIn(ch + "[31m", proc.stdout)
-                    self.assertEqual(proc.stdout.count(f"oddU+{ord(ch):04X}[31mname"), 2, proc.stdout)
+                    self.assertEqual(proc.stdout.count(f"oddU+{ord(ch):04X}[31mname"), 3, proc.stdout)  # two reports, the summary
                 code, files, proc = self.scan("--all-md", os.path.dirname(in_folder), os.path.dirname(as_file))
                 self.assertTrue(proc.stdout.isascii())
                 self.assertEqual((code, proc.stderr, [f["path"] for f in files]), (2, "", [in_folder, as_file]))

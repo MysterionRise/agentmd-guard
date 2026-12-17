@@ -1625,7 +1625,23 @@ def worst_line(report: FileReport) -> str:
     return f'worst: {where}"{clean(first.section)}" — {" + ".join(rules)}: {clean("; ".join(reasons))}'
 
 
-def closing_lines(report: FileReport, with_path: bool) -> list[str]:
+def refusal_next(report: FileReport) -> str:
+    """The way out of the BLOCK the hook refuses a prompt on, by cause. A BLOCK cannot be accepted, so the
+    advice is never "accept it"."""
+    rules = {f.rule for f in report.findings if f.severity == "block"}
+    if any(r.startswith(("UNI-", "HID-")) for r in rules):
+        return "next: hidden text and invisible characters cannot be accepted; remove them from the lines above."
+    if report.kind == "config":
+        return ("next: remove the flagged entries if they are not yours and rotate any token they name. If they "
+                "are yours: a BLOCK cannot be accepted yet.")
+    if rules == {"PROV-DL"}:
+        return ("next: the file is under Downloads, Desktop or a temp folder, where a setup instruction is a "
+                "BLOCK; move the project folder somewhere else.")
+    return "next: change the flagged lines if the file is yours; a BLOCK cannot be accepted yet." + (
+        " The file is also under Downloads, Desktop or a temp folder: move the project folder." if "PROV-DL" in rules else "")
+
+
+def closing_lines(report: FileReport, with_path: bool, refusal: bool = False) -> list[str]:
     """The last lines of every file report: verdict, worst, next (SPEC §3.1)."""
     verdict, secs = report.verdict, f"({report.elapsed:.2f}s)"
     tail = f"  {clean(report.path)}" if with_path else ""
@@ -1642,6 +1658,8 @@ def closing_lines(report: FileReport, with_path: bool) -> list[str]:
     counts = f"{report.count('block')} block, {report.count('warn')} warn, {report.count('info')} info"
     counts += f", {acc} accepted" if acc else ""
     lines = [f"verdict: {verdict}  {counts}  {secs}{tail}", worst_line(report)]
+    if refusal:
+        return lines + [refusal_next(report)]
     if verdict == "BLOCK" and report.kind == "config":
         lines.append("next: this agent config is already poisoned; remove the flagged entries and rotate any token it names before starting an agent.")
     elif verdict == "BLOCK":
@@ -1663,7 +1681,9 @@ def closing_lines(report: FileReport, with_path: bool) -> list[str]:
     return lines
 
 
-def print_human(reports: list[FileReport], quiet: bool, limit: int | None = None) -> None:
+def print_human(reports: list[FileReport], quiet: bool, limit: int | None = None, refusal: bool = False) -> None:
+    """refusal: what the hook prints when it refuses a prompt. Only the rows that block, and the way out; the
+    rest was named at session start and `scan` shows all of it."""
     tty = sys.stdout is not None and sys.stdout.isatty()  # None: descriptor 1 was closed by the caller
     multi = len(reports) > 1
     for report in reports:
@@ -1671,9 +1691,10 @@ def print_human(reports: list[FileReport], quiet: bool, limit: int | None = None
             print(f"{clean(report.path)}: {paint(report.verdict, report.verdict, tty)}")
             labels = {r["section"]: r.get("combination") for r in report.section_scores}
             current = None
-            for n, f in enumerate(report.findings):
+            rows = [f for f in report.findings if f.severity == "block"] if refusal else report.findings
+            for n, f in enumerate(rows):
                 if n == limit:  # the hook prints to a terminal notification, not a pager
-                    print(f"  ... {len(report.findings) - limit} more findings; run scan on the file to see them all")
+                    print(f"  ... {len(rows) - limit} more findings; run scan on the file to see them all")
                     break
                 if f.section != current:
                     current = f.section
@@ -1686,10 +1707,15 @@ def print_human(reports: list[FileReport], quiet: bool, limit: int | None = None
                 if f.decoded is not None:
                     row += f"  | decoded: {clean(f.decoded)}"
                 print(row)
-        for line in closing_lines(report, with_path=quiet and multi):
+        for line in closing_lines(report, quiet and multi, refusal):
             print(paint(line, report.verdict, tty) if line.startswith("verdict:") else line)
         if not quiet:
             print()
+    if multi and not refusal:  # the last file's verdict line is not the run's: say the run's once, last
+        worst = max(reports, key=lambda r: RANK[r.verdict])
+        tally = ", ".join(f"{n} {v}" for v in ("BLOCK", "WARN", "CLEAN") if (n := sum(r.verdict == v for r in reports)))
+        named = f"; worst: {clean(worst.path)} ({rule_counts(worst)})" if worst.verdict != "CLEAN" else ""
+        print(paint(f"summary: {len(reports)} files: {tally}{named}", worst.verdict, tty))
 
 
 def print_json(reports: list[FileReport], code: int, extra: dict | None = None) -> None:
@@ -1901,9 +1927,12 @@ def run_hook(event: dict) -> int:
         print(json.dumps({"systemMessage": message, "hookSpecificOutput": {
             "hookEventName": "SessionStart", "additionalContext": context}}))
         return 0
-    if max(RANK[r.verdict] for r in reports) == RANK["BLOCK"]:
+    blocked = [r for r in reports if r.verdict == "BLOCK"]
+    if blocked:
         with contextlib.redirect_stdout(sys.stderr):
-            print_human(reports, quiet=False, limit=20)
+            print_human(blocked, quiet=False, limit=20, refusal=True)
+            print(f"agentmd-guard refused this prompt. To turn the guard off: {_shell_word(clean(sys.executable))} "
+                  f"-I {_shell_word(clean(os.path.realpath(__file__)))} hook --uninstall")
         return 2
     return 0  # WARN: SessionStart already showed it once; a message on every prompt gets ignored
 

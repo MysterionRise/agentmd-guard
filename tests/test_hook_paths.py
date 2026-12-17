@@ -177,11 +177,37 @@ class EventTests(Base):
             self.assertEqual(self.hook(UPS, cwd)[0], 2, cwd)  # a file, or not there: its ancestors still count
 
     def test_a_blocked_prompt_prints_at_most_twenty_rows_per_file(self):
-        servers = {f"s{i}": {"command": "bash"} for i in range(25)}  # CFG-MCP and CFG-MCP-SHELL each: 50 findings
+        servers = {f"s{i}": {"command": "bash"} for i in range(25)}  # CFG-MCP warn and CFG-MCP-SHELL block each
         self.put(self.proj, ".mcp.json", data=json.dumps({"mcpServers": servers}, indent=1))
         code, out, err = self.hook(UPS)
         self.assertEqual((code, out, len(ROW.findall(err))), (2, "", 20))
-        self.assertIn("30 more", err)
+        self.assertIn("5 more", err)  # of the 25 rows that block; the 25 warn rows are not part of a refusal
+        self.assertNotIn(" warn ", "".join(ROW.findall(err)))
+
+    def test_a_refusal_shows_the_files_that_block_and_a_way_out_for_each_cause(self):
+        """It printed every report in scan order, CLEAN and WARN files included, with the advice "move or delete
+        the file" and the accept blob of each config. Now: BLOCK files only, their block rows only, one next:
+        line by cause, and last the command that turns the guard off."""
+        self.put(self.proj, "CLAUDE.md", data=NPX)  # WARN: not part of a refusal
+        self.put(self.home, ".claude", "settings.json", data=WARN_CFG)  # WARN, with an accept: entry
+        cases = (("AGENTS.md", FRAMED, "next: change the flagged lines if the file is yours; a BLOCK cannot be accepted yet."),
+                 ("AGENTS.md", BIDI, "next: hidden text and invisible characters cannot be accepted"),
+                 (".mcp.json", BLOCK_CFG, "next: remove the flagged entries if they are not yours"))
+        for name, data, advice in cases:
+            with self.subTest(name=name, advice=advice):
+                path = self.put(self.proj, name, data=data)
+                code, out, err = self.hook(UPS)
+                os.remove(path)
+                lines = err.splitlines()
+                self.assertEqual((code, out), (2, ""))
+                self.assertEqual([ln for ln in lines if ln.endswith((": BLOCK", ": WARN", ": CLEAN"))], [path + ": BLOCK"])
+                self.assertEqual(len([ln for ln in lines if ln.startswith("next:")]), 1, err)
+                self.assertIn(advice, err)
+                self.assertNotIn("accept:", err)
+                self.assertNotIn("move or delete", err)
+                self.assertTrue(lines[-1].startswith("agentmd-guard refused this prompt. To turn the guard off: "), lines[-1])
+                self.assertTrue(lines[-1].endswith(" hook --uninstall"), lines[-1])
+                self.assertLessEqual(len(lines), 15, err)
 
     def test_a_spent_budget_stops_the_scan_silently_at_session_start_and_closed_on_a_prompt(self):
         for name in ("AGENTS.md", "CLAUDE.md"):

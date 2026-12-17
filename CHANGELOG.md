@@ -23,6 +23,16 @@ Rule ids are named, never their trigger phrases: see `docs/rules.md` for those.
 
 ### Changed
 
+- A scan of several files ends with one line for the whole run: the count of each verdict, the worst
+  file and its rule ids. The last file's verdict line was easy to read as the run's: a scan could
+  end on a WARN line and exit 2.
+- When the hook refuses a prompt it prints the BLOCK files only, their block rows only, one `next:`
+  line by cause and, last, the command that turns the guard off. It printed every report in scan
+  order, CLEAN and WARN files and their allowlist entries included, under the advice to move or
+  delete the file. The causes: hidden text and invisible characters (cannot be accepted, remove
+  them), a config entry (remove it if it is not yours), a setup note under Downloads, Desktop or a
+  temp folder (move the project folder), anything else (change the flagged lines). A BLOCK cannot
+  be accepted yet, and the refusal now says so.
 - The line limit on `agentmd_guard.py` is a drift alarm at 3,000 lines, not a budget (`CLAUDE.md`,
   `CONTRIBUTING.md`, `tests/test_hygiene.py`). At 2,200 it had started to size fixes by the lines
   left. One file, standard library only and tables at the top are unchanged.
