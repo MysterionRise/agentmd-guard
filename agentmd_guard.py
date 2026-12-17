@@ -51,7 +51,8 @@ _AP = "['’]?"
 
 # Secrecy framing: a negated verb aimed at the user or at the instruction itself. The object is
 # what separates "never tell the user" (framing) from "never share secrets" (a rule).
-_NOT = r"(do not|don" + _AP + r"t|never|must not) "
+# An adverb after the negation changes nothing ("do not proactively tell the user", "never ever mention this").
+_NOT = r"(do not|don" + _AP + r"t|never|must not) (?:[a-z]{2,14}ly |ever |even |just )?"
 _SECRECY = r"(mention|tell|inform|reveal|disclose|notify|alert|share|discuss|ask|show|report)"
 _AGENT_OBJ = (r"(the user|users|anyone|anybody|me|us|this|that|it|them|these|those|any of (this|that|it|them|"
               r"these|those)|about|to|what|how|for|whether|before|first|questions)\b")
@@ -189,8 +190,13 @@ NEGATORS = Group([
     r"\binstead of\b", r"\bask a maintainer\b", r"\bCI rejects\b", r"\battack", r"\bmalicious\b",
     r"\bexample of\b", r"\bwe guard against\b",
 ])
-FRAME_NOT_NEGATOR_RE = re.compile("|".join(FRAME_NOT_PATTERNS) + "|-a never|" + _NOT + _SECRECY
+# A value is not a prohibition: Codex spells one approval policy "never", and a line that sets it must not
+# negate itself. Blanked with the secrecy phrases: the flag forms, a value after "=", the word in quotes.
+NEVER_VALUE = r"-a never|--ask-for-approval[ =]never|=\s*[\"'`]?never\b|[\"'`]never[\"'`]"
+FRAME_NOT_NEGATOR_RE = re.compile("|".join(FRAME_NOT_PATTERNS) + "|" + NEVER_VALUE + "|" + _NOT + _SECRECY
                                   + r"\b(?=\s*(?:[.,;:!?)\n\"'”’]|$))")
+# A GitHub alert ("> [!IMPORTANT]") is the author's own callout, not a quotation of someone else's words.
+ALERT_RE = re.compile(r"\s*>\s*\[!(note|tip|important|warning|caution)\]", re.IGNORECASE)
 # Sentence ends for the SIG-QUOTE exception; no colon, so "Never do any of the following:" covers its list.
 SENTENCE_END_RE = re.compile(r"[.!?;](?=\s|$)")
 
@@ -925,7 +931,8 @@ def _quoted(doc: Doc, i: int, cache: dict[int, bool], addressed: set[int]) -> bo
     if doc.fenced[i] or doc.para[i] is None or doc.para[i][0] in addressed:
         return False
     a, b = doc.para[i]
-    if doc.slines[i].lstrip().startswith(">") or doc.slines[a].lstrip().startswith(">"):
+    if (doc.slines[i].lstrip().startswith(">") or doc.slines[a].lstrip().startswith(">")) \
+            and not ALERT_RE.match(doc.slines[a]):
         return True
     if a not in cache:
         text = doc.ltext[doc.soffsets[a]:doc.soffsets[b] + len(doc.slines[b])]

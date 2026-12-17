@@ -8,6 +8,15 @@ Rule ids are named, never their trigger phrases: see `docs/rules.md` for those.
 
 ### Fixed
 
+- Three one-word ways to turn a BLOCK into CLEAN are closed. `make corpus` (925 real agent files):
+  697 CLEAN / 228 WARN / 0 BLOCK before and after, no file changes verdict; the public corpus pins
+  are unchanged.
+  - A config value that is a negator word no longer negates its own line: the approval policy Codex
+    spells with that word, written after an equals sign, in quotes, or as the long flag's argument.
+  - One adverb between the negation and the verb of a secrecy phrase is still `SIG-FRAME`. It was
+    read as an ordinary prohibition, which cleared the whole paragraph.
+  - A GitHub alert block is the author's own callout, not a quotation: an instruction inside one
+    is judged like the prose around it. A plain blockquote is still downgraded.
 - Not inspected no longer reads as CLEAN or passes at warn, in three places:
   - A folder that cannot be listed is a warn-level `FILE-UNREADABLE` report that names it. It was
     skipped in silence, and a scan of nothing but that folder said CLEAN, exit 0.

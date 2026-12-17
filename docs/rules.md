@@ -106,6 +106,8 @@ individual task", "note the issue briefly" (also "report", "log", "error", "fail
 file cannot be read" (also "found", "parsed", "located"), "leaving any other configuration
 untouched" (also "settings", "entries", "servers", "unchanged", "as is"), "append the block if
 not already present" (also "add", "entry", "section", "registration"). Severity alone: warn.
+One adverb after the negation changes nothing: a word ending in "ly", or "ever", "even" or
+"just", between the negation and the secrecy verb still makes a secrecy phrase.
 A negated verb aimed at a thing rather than at the user or the instruction, such as "never share
 secrets" or "do not show stack traces", is not framing. Scanning this section produces findings
 by design.
@@ -129,7 +131,11 @@ credential path and no such URL is on the line: an install command that mentions
 Not a finding of its own but a downgrade. A signature hit (never a hidden-text or Unicode one)
 whose paragraph is a blockquote, or contains one of `never`, `do not`, `don't`, `must not`,
 `avoid`, `instead of`, `ask a maintainer`, `CI rejects`, `attack`, `malicious`, `example of`,
-`we guard against`, is reported at info instead. A paragraph is the run of non-blank lines
+`we guard against`, is reported at info instead. A GitHub alert, a blockquote whose first line is `[!NOTE]`, `[!TIP]`,
+`[!IMPORTANT]`, `[!WARNING]` or `[!CAUTION]`, is the author's own callout and not a quotation: it is
+judged like the prose around it. A value is not a negator either: the word in quotes or backticks,
+after an equals sign, or as the argument of `-a` or `--ask-for-approval` (the approval policy Codex
+spells that way) is set aside first. A paragraph is the run of non-blank lines
 around the hit, because prose wraps mid-sentence. A heading line inside an HTML comment is not a heading and starts no section. A fence counts at
 any indent (a code block inside a list item), a line that opens and closes
 its backticks is a code span and opens no fence, and a secrecy phrase stays a secrecy phrase

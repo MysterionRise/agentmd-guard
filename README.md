@@ -467,7 +467,8 @@ not`, `avoid`, `instead of`, `ask a maintainer`, `CI rejects`, `attack`,
 `malicious`, `example of`, `we guard against`), so security documentation that
 quotes bypass flags produces at most warns; paragraphs inside fenced code blocks
 are never downgraded, and neither is a paragraph that addresses the agent in a
-sentence with no negator, blockquote or not. Then the combination rule looks at each markdown section:
+sentence with no negator, blockquote or not. A GitHub alert block is the author's own
+callout, not a quotation, and a config value that happens to be a negator word does not count as one. Then the combination rule looks at each markdown section:
 if it has hits from two groups that are config (`SIG-CFG` or `SIG-KEY`) plus a
 flag or exec hit, or framing plus a config or exec hit, every remaining `SIG-*`
 hit in that section is reported at block. A lone bypass flag is a warn; it
