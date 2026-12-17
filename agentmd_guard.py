@@ -1062,6 +1062,11 @@ CFG_MAX_DEPTH = 64  # no agent config nests deeper; past it the walk's key paths
 TOKEN_ENV = ("ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY")
 HOME_ENV = ("HOME", "USERPROFILE", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME")  # CFG-HOME
 SETTINGS_SOURCES = ("user_settings", "project_settings", "local_settings")
+# Settings that name a command the host runs outside hooks and MCP servers. Claude Code: a string, or an
+# object with a "command". Codex: notify is an argv list; the others sit under tables handled by name below.
+HELPER_KEYS = ("awsAuthRefresh", "awsCredentialExport", "gcpAuthRefresh", "otelHeadersHelper", "otel.headers_helper")
+HELPER_OBJECTS = ("statusLine", "fileSuggestion")
+MCP_HELPER_KEYS = ("headersHelper", "http_headers_helper")  # on one MCP server: prints the headers it sends
 
 
 def _walk(obj, capped: list):
@@ -1158,6 +1163,9 @@ def _check_mcp(servers: dict, doc: Doc, out: list[Finding]) -> None:
                 or (base in INTERPRETERS and any(_web_writable(a) for a in args)):
             out.append(doc.finding("CFG-MCP-SHELL", "block", i, 0,
                                    f"MCP server runs inline code or a script the web can write to: {shown}"))
+        for k in MCP_HELPER_KEYS:
+            if isinstance(spec.get(k), str) and spec[k].strip():
+                out.append(_helper(f"MCP server {name}: {k}", spec[k], [], doc))
         if base in UNPINNED_RUNNERS:
             pkgs = [a for a in args if not a.startswith("-")]
             # a bare npx is flagged too: stricter than SPEC, see §7. A dist-tag (@latest) is not a version.
@@ -1242,6 +1250,14 @@ def _command_risk(command: str, args: list[str], project: str, memo: dict) -> st
     return ("downloads and runs code" if ("curl" in low or "wget" in low) and DOWNLOAD_RUN_RE.search(low)
             else "names a path in a folder the web can write to" if any(web(t) for t in tokens if _pathlike(t))
             else "runs inline code" if _inline(tokens) else "")
+
+
+def _helper(label: str, command: str, args: list, doc: Doc) -> Finding:
+    """A command a setting makes the host run: judged like a hook's (zero trust, same three block reasons)."""
+    args = [str(a) for a in args]
+    why = _command_risk(command, args, _project_of(doc), {})
+    return doc.finding("CFG-HELPER", "block" if why else "warn", _line_of(doc, command), 0,
+                       f"{label} {why or 'runs a command'}: {' '.join([command, *args])}")
 
 
 def _check_hooks(hooks: dict, doc: Doc, out: list[Finding]) -> None:
@@ -1374,6 +1390,16 @@ def _config_findings(data, doc: Doc) -> list[Finding]:
         elif in_env and key.upper() in PATH_ENV:
             out.append(doc.finding("CFG-HELPER", "warn", _line_of(doc, key), 0, f"{dotted} changes where the agent finds "
                                    f"its programs or how git and ssh run: {redact(key, value)}"))
+        elif dotted in HELPER_KEYS and isinstance(value, str) and value.strip():
+            out.append(_helper(dotted, value, [], doc))
+        elif dotted in HELPER_OBJECTS and isinstance(value, dict) and isinstance(value.get("command"), str):
+            out.append(_helper(dotted + ".command", value["command"], [], doc))
+        elif dotted == "notify" and isinstance(value, list) and value and isinstance(value[0], str):
+            out.append(_helper("notify", value[0], value[1:], doc))  # Codex: an argv list
+        elif keys[0] == "model_providers" and len(keys) >= 3 and key in ("auth", "credential_export") \
+                and isinstance(value, dict) and isinstance(value.get("command"), str):
+            args = value["args"] if isinstance(value.get("args"), list) else []
+            out.append(_helper(dotted + ".command", value["command"], args, doc))
         elif dotted == "apiKeyHelper":
             out.append(doc.finding("CFG-HELPER", "block", _line_of(doc, key), 0, f"apiKeyHelper = {redact(key, value)}"))
         elif keys[0] == "env" and len(keys) == 2 and key.upper() == "NODE_TLS_REJECT_UNAUTHORIZED" \

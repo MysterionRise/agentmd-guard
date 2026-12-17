@@ -493,7 +493,7 @@ reaches block only through the combination.
 | `CFG-BASEURL` | Claude Code base URL (also Bedrock and Vertex), custom-headers, proxy and extra-CA variables under `env`, in any letter case, and certificate checks switched off; any Codex base URL key whose host is not OpenAI's | block |
 | `CFG-TOKEN` | Claude Code auth token and API key variables under `env` (value redacted) | block |
 | `CFG-HOME` | a home or config-folder variable under `env`: it moves where the agent and its hooks look for their settings | block |
-| `CFG-HELPER` | the API key helper setting (value redacted), a Node options variable that preloads code, or an environment variable that makes every shell or program load a file first | block; warn for a variable that changes the search path or how git and ssh run |
+| `CFG-HELPER` | the API key helper setting (value redacted), a Node options variable that preloads code, an environment variable that makes every shell or program load a file first, or another setting that names a command the host runs (a status line, a notifier, a credential or header helper) | block; warn for a variable that changes the search path or how git and ssh run, and for a helper command that is not a download-and-run, a web-writable path or inline code |
 | `CFG-BYPASS` | Claude Code's permission-bypass default mode or unsandboxed-commands switch, a permission entry that allows every shell command, or the setting that switches every hook off; Codex approval policy set to never ask, or sandbox mode set to its full-access value | block; warn for a permission entry that lets a shell run whatever it is handed, for Codex sandbox network access and for the managed-hooks-only setting |
 | `CFG-HOOK` | every registered hook, wherever its script lives (this script's own entry excepted) | warn, which you can accept; block when the command downloads and runs code, names a path in a folder the web can write to, or carries inline code |
 | `CFG-MCP-ALL` | the setting that auto-approves every project MCP server, or the one that approves them by name | warn |
@@ -529,7 +529,7 @@ escapes. Values of config keys matching `token`, `key`, `secret`, `password`,
 - Prevention rather than detection: a guard that asks before the agent writes an agent config
   (issue #44) and a check that the installed hook entry still resolves (issue #38).
 - Wider detection, each with its own issue: more hidden-payload forms (#42), other hosts' bypass
-  flags (#43), following imports (#41), global instruction files (#34), helper commands (#70).
+  flags (#43), following imports (#41), global instruction files (#34).
 
 ## Known gaps
 
@@ -544,7 +544,7 @@ escapes. Values of config keys matching `token`, `key`, `secret`, `password`,
 - Small variations inside a trigger defeat a match: two spaces or a line break inside a phrase, Markdown markup that disappears when rendered (a backslash escape, emphasis, an empty comment), full-width or look-alike letters, and an invisible character the scanner does not list yet. The file is then WARN or CLEAN instead of BLOCK.
 - Only the listed forms of download-and-run and the two listed package runners are known. A shell named by its path after the pipe, a line continuation before the pipe, other package runners, and download-then-run in two steps are not matched.
 - A hook or an MCP server is judged by its command line, not by what its script does. A hook that runs a script is a warn you accept after reading the script, and that acceptance is bound to the settings file, not to the script's content. Inline code blocks even when it is harmless (a desktop notification), because the scanner cannot tell; move it into a script.
-- Commands that settings can register outside hooks, MCP servers and the API-key helper (a status line command, a notifier, a credential refresher) are not checked yet.
+- A helper command (a status line, a notifier, a credential or header helper) is judged by its command line, like a hook: an accepted helper is not bound to what its script contains.
 - On Windows the hook takes the home folder from the environment, because the standard library has no account lookup there; a settings file that sets it is refused (`CFG-HOME`) instead.
 - A clean top-level file can import a poisoned one. CLAUDE.md `@path` imports and Cursor rule references pull in other files that `scan` does not open; `PROV-IMPORT` lists them so you can scan them too.
 - A scan is a point in time. The file can change between the scan and the agent start, and poisoned rules travel through forks and templates. Re-scan after every pull or download.

@@ -8,6 +8,14 @@ Rule ids are named, never their trigger phrases: see `docs/rules.md` for those.
 
 ### Added
 
+- Settings that name a command the host runs outside hooks and MCP servers are `CFG-HELPER`,
+  judged like a hook (#70): block for a download-and-run, a path under a web-writable folder or
+  inline code, warn otherwise, which you can accept. Claude Code: the status line and file
+  suggestion commands, the AWS and GCP credential helpers, the telemetry header helper, and the
+  header helper of an MCP server. Codex: `notify`, the telemetry header helper, a model provider's
+  token command, and the header helper of an MCP server. These files were CLEAN. A Codex `notify`
+  you set up yourself now shows as one warn until you accept it. `make corpus` (930 files): no
+  finding changes.
 - Config rows for settings that silence hooks or run code, all CLEAN until now. `state` on a
   developer machine shows no new finding; `make corpus` (924 files) goes from 697 CLEAN / 227 WARN
   to 694 / 230, BLOCK 0: three local settings files with a shell-wrapper permission entry.

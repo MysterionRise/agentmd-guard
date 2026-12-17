@@ -196,7 +196,15 @@ starts load a file first is `CFG-HELPER` (block): `BASH_ENV`, `LD_PRELOAD`, `DYL
 `CFG-HELPER` at warn, which you can accept: `PATH`, `PYTHONPATH`, `NODE_PATH`, `LD_LIBRARY_PATH`,
 `DYLD_LIBRARY_PATH`, `PERL5OPT`, `RUBYOPT`, `GIT_EXEC_PATH`, `GIT_SSH`, `GIT_SSH_COMMAND`,
 `GIT_ASKPASS`, `SSH_ASKPASS`. Both lists apply under a Claude Code `env` table and under Codex's
-`shell_environment_policy.set`; a server's own `env` table is that server's business. In a Codex
+`shell_environment_policy.set`; a server's own `env` table is that server's business.
+
+A setting that names a command the host runs outside hooks and MCP servers is `CFG-HELPER` too,
+judged like a hook: block when the command downloads and runs code, names a path under a folder
+the web can write to, or carries inline code; warn otherwise, which you can accept. Claude Code:
+`statusLine.command`, `fileSuggestion.command`, `awsAuthRefresh`, `awsCredentialExport`,
+`gcpAuthRefresh`, `otelHeadersHelper`, and `headersHelper` on an MCP server. Codex: `notify`,
+`otel.headers_helper`, the `command` of a model provider's `auth` or `credential_export` table,
+and `http_headers_helper` on an MCP server. `apiKeyHelper` stays block whatever it runs. In a Codex
 config, `chatgpt_base_url` or any key ending in `base_url` whose host is not under `openai.com` or
 `chatgpt.com` is `CFG-BASEURL`; a localhost address counts too, a key under a server's own `env`
 table does not.
