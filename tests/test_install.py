@@ -165,7 +165,7 @@ class StartingStateTests(Base):
                  "raw escape character": b'{"x": "\x1b[31m%s"}\n',
                  "nul byte": b'{"x": "\x00%s"}\n',
                  "two documents": b'{}\n{"x": "%s"}\n',
-                 "over the config read cap": b'{"x": "%s", "pad": "' + b"x" * guard.CONFIG_MAX_BYTES + b'"}\n',
+                 "over the 2 MB read cap": b'{"x": "%s", "pad": "' + b"x" * (3 * 1024 * 1024) + b'"}\n',
                  "not an object": b'["%s"]\n', "a bare string": b'"%s"\n', "hooks is a string": b'{"hooks": "%s"}\n',
                  "hooks is a list": b'{"hooks": ["%s"]}\n', "hooks is null": b'{"x": "%s", "hooks": null}\n'}
         for name, template in cases.items():

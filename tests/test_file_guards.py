@@ -124,16 +124,11 @@ class ReadGuardTests(Base):
         self.assertEqual(found.get("FILE-TOO-LARGE"), "block")
         self.assertIn("SIG-CFG", found)
 
-    def test_a_config_file_is_read_whole_up_to_its_own_cap_and_blocks_past_it(self):
-        """A config is parsed whole or not at all. One over 2 MB used to be cut there (FILE-TOO-LARGE warn), so
-        padding inside the object left its entries unparsed, unchecked and at warn. It is read up to
-        CONFIG_MAX_BYTES now: a block-level entry behind 2 MB of padding is found, and past that cap the
-        file is block, because nothing in it could be checked."""
-        report = self.report("settings.json", b'{"note": "' + b"a" * MAX + b'", ' + BLOCK_CFG.strip()[1:])
-        self.assertEqual(sev(report.findings), {"CFG-BASEURL": "block"})
-        self.assertIsNotNone(report.sha256)
-        over = self.report(os.path.join("b", "settings.json"), b'{"note": "' + b"a" * guard.CONFIG_MAX_BYTES + b'"}')
-        self.assertEqual((sev(over.findings).get("FILE-TOO-LARGE"), over.verdict, over.sha256), ("block", "BLOCK", None))
+    def test_d6_oversize_config_file_warns(self):
+        """DEFECT D6: a settings.json of 2 MB + 1 byte. Now: FILE-TOO-LARGE info, CLEAN. Decided:
+        FILE-TOO-LARGE is warn for a config file (replaces SPEC §2 "skip with info: too large")."""
+        report = self.report("settings.json", b'{"note": "' + b"a" * (MAX + 1 - 12) + b'"}')
+        self.assertEqual(sev(report.findings).get("FILE-TOO-LARGE"), "warn")
 
     def test_nul_probe_covers_exactly_the_first_8_kb(self):
         """SPEC §2: a NUL in the first 8 KB is FILE-BINARY; one byte later the file is scanned like any other."""

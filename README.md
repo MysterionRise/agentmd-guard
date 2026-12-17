@@ -508,7 +508,7 @@ reaches block only through the combination.
 | `FILE-UNREADABLE` | a file that is there and cannot be read, or a folder that cannot be listed (nothing under it was scanned) | warn |
 | `FILE-NOT-REGULAR` | directory, FIFO, device or socket; never opened | info; warn for a symlink met in a folder walk, which is not followed (name it to scan it) |
 | `FILE-LINK` | a symlink you named, or one of the hook's or `state`'s files, read through to the regular file it points to | info |
-| `FILE-TOO-LARGE` | an instruction file over 2 MB (the first 2 MB is scanned), or a config file over 8 MB (a config is parsed whole, so up to 8 MB it is read whole) | block |
+| `FILE-TOO-LARGE` | over 2 MB; the first 2 MB is scanned and the file is never CLEAN | block for an instruction file, warn for a config file |
 | `FILE-BINARY` | a NUL byte in the first 8 KB; the text is scanned all the same | warn |
 | `FILE-ENCODING` | not valid UTF-8; undecodable bytes were replaced | warn |
 | `FILE-ERROR` | the scanner failed on this file, so it was not fully checked; the other files are still scanned | block |
@@ -551,6 +551,7 @@ escapes. Values of config keys matching `token`, `key`, `secret`, `password`,
 - No quarantine check yet: on macOS, `xattr -p com.apple.quarantine FILE` tells you which browser saved a file; the MVP does not call it so that the tool stays free of subprocesses.
 - No Downloads watcher in the code yet; the README has launchd and systemd snippets to save by hand.
 - Blocked `ConfigChange` events show no message in Claude Code; look in `~/.claude/agentmd-guard.log`.
+- A config file over 2 MB is scanned only up to 2 MB and is a warn, not a block, because a real `~/.claude.json` can be that large. An entry hidden behind 2 MB of padding inside the JSON object is therefore not read, and the hook lets the prompt through. Reading configs whole would close this at the cost of slower scans of a dense planted config; it is an open decision.
 - A WARN-level file planted *after* a session starts is not re-surfaced on later prompts: the `UserPromptSubmit` hook stays silent on WARN so it does not nag every prompt about static repo files, while `SessionStart` already reported whatever was present at launch. BLOCK-severity findings still interrupt every prompt, so a mid-session planted file is missed only if it reaches WARN and no higher.
 - A command that takes `.env` or `.npmrc` as an argument and names no host is WARN, not BLOCK: in real files that pairing was always an install note (see [Corpus study](#corpus-study)). The other credential paths still block beside a command.
 - Trusted install one-liners (`curl … | sh` from rustup, uv, nvm, ollama and the like) BLOCK, because the download host is off the allow-list and the pipe-to-shell is a `SIG-EXEC` hit on the same line — the same shape as the supply-chain attack the rule exists for. Exempt are only the allow-listed hosts: `github.com`, `npmjs.com`, `pypi.org`, hosts under `anthropic.com` and `openai.com`, and the local machine. In the [corpus study](#corpus-study) this is the most common cause of a BLOCK: 9 of 16.

@@ -56,18 +56,17 @@ Rule ids are named, never their trigger phrases: see `docs/rules.md` for those.
   there got no host finding (`SIG-NET`, `CFG-MCP-REMOTE`). Anyone can register such a name. A
   documentation link in a code span stays quiet. `make corpus` (925 files): 697 CLEAN / 228 WARN /
   0 BLOCK before and after, no finding changes.
-- Not inspected no longer reads as CLEAN or passes at warn, in three places:
+- Not inspected no longer reads as CLEAN or passes at warn, in two places:
   - A folder that cannot be listed is a warn-level `FILE-UNREADABLE` report that names it. It was
     skipped in silence, and a scan of nothing but that folder said CLEAN, exit 0.
   - A file that is there and cannot be read is `FILE-UNREADABLE` at warn. It was info, so a hook
     target the scanner could not open passed both events without a word. A missing path, a dangling
     link and a link loop stay info.
-  - A config file is read whole up to 8 MB, because a config is parsed whole or not at all. The
-    2 MB cut left a padded file unparseable, at warn, with its entries unread and prompts passing.
-    Past 8 MB `FILE-TOO-LARGE` is block for a config file too (it was warn). The allowlist keeps
-    its 2 MB limit.
   The false-BLOCK gate (`make corpus`, 931 real agent files) reads 705 CLEAN / 226 WARN / 0 BLOCK
-  before and after.
+  before and after. A third change, reading a config file whole up to 8 MB so that padding cannot
+  push an entry past the 2 MB cut, was taken back before release: a dense planted config then took
+  2 to 3.5 seconds to check, over the budget SECURITY.md promises. That gap is listed in README
+  "Known gaps" and is an open decision.
 
 ### Changed
 
