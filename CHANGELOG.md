@@ -6,6 +6,17 @@ Rule ids are named, never their trigger phrases: see `docs/rules.md` for those.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-21
+
+The release before the project is announced. Nothing should be wrong on arrival: a quickstart that
+works, a refusal that says what to do, nothing reported as CLEAN that was not read. A warn can be
+accepted and stays accepted when the host rewrites its own config, and the hook install can be
+checked and repaired. It also fixes a planted hook entry that went unreported since 0.3.0 (see
+Security), so upgrade a 0.3 install. New config rows and signatures can turn a CLEAN into a WARN
+or a BLOCK on your machine: run `state`, and `scan` on your projects, before you upgrade the hook.
+The false-BLOCK gate (`make corpus`, 945 real agent files) reads 714 CLEAN / 231 WARN / 0 BLOCK;
+the public corpus pins under `tests/corpus/real` (50 files: 33 CLEAN / 17 WARN) are unchanged.
+
 ### Security
 
 - A hook entry made to look like this tool's own was not reported at all (since 0.3.0). `CFG-HOOK`

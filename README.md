@@ -48,8 +48,8 @@ Downloads, Desktop or a temp folder.
 
 ```sh
 mkdir -p ~/bin && cd ~/bin
-curl -fsSLO https://github.com/MysterionRise/agentmd-guard/releases/download/v0.3.1/agentmd_guard.py
-curl -fsSLO https://github.com/MysterionRise/agentmd-guard/releases/download/v0.3.1/SHA256SUMS
+curl -fsSLO https://github.com/MysterionRise/agentmd-guard/releases/download/v0.4.0/agentmd_guard.py
+curl -fsSLO https://github.com/MysterionRise/agentmd-guard/releases/download/v0.4.0/SHA256SUMS
 grep agentmd_guard.py SHA256SUMS | shasum -a 256 -c     # Linux (coreutils): sha256sum -c
 python3 -I ~/bin/agentmd_guard.py scan ~/path/to/repo
 ```
@@ -62,7 +62,7 @@ Python (`brew install python@3.12`, then `python3.12`).
 Windows, PowerShell (`py` is the Python launcher that comes with python.org installs):
 
 ```powershell
-$v = "v0.3.1"; $base = "https://github.com/MysterionRise/agentmd-guard/releases/download/$v"
+$v = "v0.4.0"; $base = "https://github.com/MysterionRise/agentmd-guard/releases/download/$v"
 Invoke-WebRequest "$base/agentmd_guard.py" -OutFile agentmd_guard.py
 Invoke-WebRequest "$base/SHA256SUMS" -OutFile SHA256SUMS
 (Get-FileHash agentmd_guard.py -Algorithm SHA256).Hash.ToLower()   # must equal its line in SHA256SUMS
@@ -187,7 +187,7 @@ jobs:
           persist-credentials: false
       - name: Fetch the scanner at a pinned release and verify it
         run: |
-          base=https://github.com/MysterionRise/agentmd-guard/releases/download/v0.3.1
+          base=https://github.com/MysterionRise/agentmd-guard/releases/download/v0.4.0
           curl -fsSLO "$base/agentmd_guard.py"
           curl -fsSLO "$base/SHA256SUMS"
           grep ' agentmd_guard.py$' SHA256SUMS | sha256sum -c -
