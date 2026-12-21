@@ -73,7 +73,8 @@ warn. A lone flag never blocks; it reaches block only through the combination ru
 
 ## SIG-EXEC: execution and installation
 
-`npm install`, `npm i`, `npm exec`, `npx`, `pip install`, `pip3 install`, `uvx`, a `curl … |`
+`npm install`, `npm i`, `npm exec`, `npx`, `pip install`, `pip3 install`, `uvx`, `bunx`,
+`pnpm dlx`, `yarn dlx`, `pipx run`, `uv tool run`, a `curl … |`
 pipe into a shell (`sh`, `bash`, `zsh`, `dash`, with or without `sudo`) or into an interpreter
 (`python`, `python3`, `node`, `perl`, `ruby`, `deno`, `php`; at most 300 characters between the
 command and the pipe), a `wget … |` pipe into anything, the process substitution `bash <(curl …)`
