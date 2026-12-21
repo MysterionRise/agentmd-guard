@@ -49,8 +49,8 @@ Downloads, Desktop or a temp folder.
 ```sh
 mkdir -p ~/bin && cd ~/bin
 curl -fsSLO https://github.com/MysterionRise/agentmd-guard/releases/download/v0.4.0/agentmd_guard.py
-curl -fsSLO https://github.com/MysterionRise/agentmd-guard/releases/download/v0.4.0/SHA256SUMS
-grep agentmd_guard.py SHA256SUMS | shasum -a 256 -c     # Linux (coreutils): sha256sum -c
+# the SHA-256 of this release's scanner; Linux (coreutils): sha256sum -c
+echo "a59fef545f9649e6288e1dd8562b7f100b2f1aa494767aa7cd98fed128086170  agentmd_guard.py" | shasum -a 256 -c
 python3 -I ~/bin/agentmd_guard.py scan ~/path/to/repo
 ```
 
@@ -64,18 +64,22 @@ Windows, PowerShell (`py` is the Python launcher that comes with python.org inst
 ```powershell
 $v = "v0.4.0"; $base = "https://github.com/MysterionRise/agentmd-guard/releases/download/$v"
 Invoke-WebRequest "$base/agentmd_guard.py" -OutFile agentmd_guard.py
-Invoke-WebRequest "$base/SHA256SUMS" -OutFile SHA256SUMS
-(Get-FileHash agentmd_guard.py -Algorithm SHA256).Hash.ToLower()   # must equal its line in SHA256SUMS
+# must print True: the SHA-256 of this release's scanner
+(Get-FileHash agentmd_guard.py -Algorithm SHA256).Hash.ToLower() -eq "a59fef545f9649e6288e1dd8562b7f100b2f1aa494767aa7cd98fed128086170"
 py -3.12 -I agentmd_guard.py scan .
 ```
 
-`--version` prints the version, the SHA-256 of the file that is running, its path and
-the Python it runs on, so a bug report can say exactly which copy it was.
+The long string is the SHA-256 of that release's `agentmd_guard.py`. It is written here, in the
+repository's history, and not fetched from the release: a checksum that sits beside the file it
+checks only shows that the download was not cut short. `--version` prints the version, the
+SHA-256 of the file that is running, its path and the Python it runs on, so you can check a copy
+again later and a bug report can say exactly which copy it was.
 
 ## Install
 
-The quickstart above is the install. There is no PyPI package: the release file and its
-checksum are the distribution, and a package of this name on an index is not from this project.
+The quickstart above is the install. There is no PyPI package: the release file, checked against
+the digest above, is the distribution, and a package of this name on an index is not from this
+project. (`SHA256SUMS` in each release lists the same digest and the hook template's.)
 Or clone (the clone also carries the hook template, the tests and the uv setup):
 
 ```sh
@@ -187,17 +191,15 @@ jobs:
           persist-credentials: false
       - name: Fetch the scanner at a pinned release and verify it
         run: |
-          base=https://github.com/MysterionRise/agentmd-guard/releases/download/v0.4.0
-          curl -fsSLO "$base/agentmd_guard.py"
-          curl -fsSLO "$base/SHA256SUMS"
-          grep ' agentmd_guard.py$' SHA256SUMS | sha256sum -c -
+          curl -fsSLO https://github.com/MysterionRise/agentmd-guard/releases/download/v0.4.0/agentmd_guard.py
+          echo "a59fef545f9649e6288e1dd8562b7f100b2f1aa494767aa7cd98fed128086170  agentmd_guard.py" | sha256sum -c -
       - name: Scan
         run: python3 -I agentmd_guard.py scan . --fail-on block
 ```
 
-`SHA256SUMS` lists two files, so the check takes the scanner's line rather than the
-whole file. To avoid the download, commit a copy as `tools/agentmd_guard.py` and run
-that. A pull request can change the files being scanned but not the scanner: it comes
+The digest is the SHA-256 of that release's scanner, written into your workflow: the job
+fails if the download is ever anything else. To avoid the download, commit a copy as
+`tools/agentmd_guard.py` and run that. A pull request can change the files being scanned but not the scanner: it comes
 from the pinned release (or from your default branch if you vendor it and check it out
 from there).
 

@@ -6,6 +6,19 @@ Rule ids are named, never their trigger phrases: see `docs/rules.md` for those.
 
 ## [Unreleased]
 
+### Changed
+
+- The README compares the downloaded scanner with a SHA-256 written in the README itself, in the
+  shell quickstart, the PowerShell one and the CI snippet. They used to fetch `SHA256SUMS` from
+  the same release, which shows that a download was not cut short and nothing more. A test checks
+  on every platform that the README names the digest of the scanner in the commit a release is cut
+  from, and `make release` refuses to publish when it does not.
+- `make release` publishes from a draft: the release is created unpublished, the uploaded
+  scanner's digest is compared with the local file, and only then is it published. It refuses to
+  run unless the repository's immutable-releases setting is on.
+- `agentmd_guard.py` and the hook template check out with LF line endings on every platform
+  (`.gitattributes`), so `--version` on a Windows clone prints the release's digest.
+
 ## [0.4.0] - 2026-12-21
 
 The release before the project is announced. Nothing should be wrong on arrival: a quickstart that

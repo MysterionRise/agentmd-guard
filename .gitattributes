@@ -1,3 +1,7 @@
 # Fixtures are scanner input: keep their bytes identical on every checkout (no CRLF on Windows).
 tests/fixtures/** -text
 tests/corpus/** -text
+# The two released files are the same bytes on every checkout, so the digest in the README and the one
+# --version prints agree with the release on Windows too.
+agentmd_guard.py text eol=lf
+hooks/claude-settings.hooks.json text eol=lf

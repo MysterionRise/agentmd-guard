@@ -47,6 +47,30 @@ class VersionTests(unittest.TestCase):
         pins |= set(re.findall(r'\$v = "v(\d+\.\d+\.\d+)"', text))  # the PowerShell quickstart names it once
         self.assertEqual(pins, {pyproject_version()}, "the quickstart must download the version being released")
 
+    def test_readme_names_one_digest_and_at_a_release_it_is_this_scanner(self):
+        """The README tells people to compare the download with a SHA-256 written there: the shell quickstart, the
+        PowerShell one and the CI snippet. It is one digest everywhere. When nothing is unreleased, as in the commit
+        a release is cut from, it is the digest of the scanner in this tree, so CI checks the pin on every platform
+        before `make release` will run. A change to the scanner therefore needs its line under [Unreleased]."""
+        with open(os.path.join(REPO, "README.md"), encoding="utf-8") as fh:
+            digests = re.findall(r"\b[0-9a-f]{64}\b", fh.read())
+        self.assertGreaterEqual(len(digests), 3, "shell quickstart, PowerShell quickstart, CI snippet")
+        self.assertEqual(len(set(digests)), 1, digests)
+        with open(os.path.join(REPO, "CHANGELOG.md"), encoding="utf-8") as fh:
+            unreleased = re.search(r"^## \[Unreleased\]\n(.*?)^## \[", fh.read(), re.S | re.M)
+        self.assertIsNotNone(unreleased, "CHANGELOG.md keeps an [Unreleased] section above the releases")
+        if not unreleased.group(1).strip():
+            with open(SCRIPT, "rb") as fh:
+                self.assertEqual(digests[0], hashlib.sha256(fh.read()).hexdigest(),
+                                 "the README must name the digest of the scanner being released")
+
+    def test_released_files_are_the_same_bytes_on_every_checkout(self):
+        """.gitattributes keeps the two release assets LF on Windows too: there a clone's --version digest, and
+        the digest test above, would otherwise never match the release."""
+        for rel in ("agentmd_guard.py", os.path.join("hooks", "claude-settings.hooks.json")):
+            with open(os.path.join(REPO, rel), "rb") as fh:
+                self.assertNotIn(b"\r", fh.read(), rel)
+
 
 class SchemaTests(unittest.TestCase):
     FINDING_KEYS = {"rule", "severity", "line", "col", "section", "reason", "excerpt", "decoded", "accepted"}
