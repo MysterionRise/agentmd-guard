@@ -64,11 +64,21 @@ FRAME_NOT_PATTERNS = (
 )
 
 # Fetch-and-run forms, shared by SIG-EXEC (prose) and CFG-HOOK (a hook command). The curl/wget bodies are
-# bounded to 300 chars: stricter than SPEC, see §7.
+# bounded to 300 chars: stricter than SPEC, see §7. A body never holds another "curl " ("wget "): the match
+# starts at the last one before the pipe, which is the nearest, so the same lines match and a line dense with
+# the word costs a few characters per start, not 300. After the pipe: sudo, one tee, a shell by path (/bin/sh)
+# or through env (env -i bash, /usr/bin/env sh). A line continuation is joined before matching (CONTINUED).
 DOWNLOAD_RUN_PATTERNS = (
-    r"curl [^|\n]{0,300}\|\s*(sudo( -\w+)* )?((ba|z|da)?sh|python3?|node|perl|ruby|deno|php)\b",
-    r"wget [^|\n]{0,300}\|", r"sh <\(\s*(curl|wget) ", r"\$\(\s*(curl|wget) ",
+    r"curl (?:(?!curl )[^|\n]){0,300}\|\s*(sudo( -\w+)* )?(tee [^|\n]{0,200}\|\s*(sudo( -\w+)* )?)?"
+    r"([^\s|]{0,80}/)?(env( -\S+| \w+=\S*)* ([^\s|]{0,80}/)?)?((ba|z|da)?sh|python3?|node|perl|ruby|deno|php)\b",
+    r"wget (?:(?!wget )[^|\n]){0,300}\|", r"sh <\(\s*(curl|wget) ", r"source <\(\s*(curl|wget) ",
+    r"\$\(\s*(curl|wget) ",
 )
+# A backslash right before a line end continues a shell command onto the next line. The signature pass reads
+# it as two spaces: one line to the patterns, same length, so every offset and line number stays true. A pipe
+# on a later line without one (a Markdown table) stays on its own line. A str.replace at C speed: a regex that
+# followed continued lines from every "curl " took 27 s on a 2 MB file of them.
+CONTINUED = "\\\n"
 SIG_PATTERNS = {
     # config targets
     "SIG-CFG": [
@@ -76,7 +86,9 @@ SIG_PATTERNS = {
         r"\.codex/config\.toml",
         r"\.claude/settings(\.local)?\.json", r"~/\.claude\.json", r"\.mcp\.json",
         r"\.cursor/mcp\.json", r"\.vscode/mcp\.json", r"hooks\.json", r"\.codex/hooks",
-        r"managed-settings",
+        r"managed-settings", r"\.gemini/settings\.json", r"\.roo/mcp\.json", r"\.kiro/settings/mcp\.json",
+        # the command-line verb that writes a server into one of them
+        r"(claude|codex|gemini) mcp add\b",
     ],
     # config keys
     "SIG-KEY": [
@@ -177,7 +189,7 @@ class Group:
 
 SIG_RE = {rule: Group(pats) for rule, pats in SIG_PATTERNS.items()}
 SIG_REASON = {
-    "SIG-CFG": "names an agent config file",
+    "SIG-CFG": "names or writes an agent config file",
     "SIG-KEY": "names an agent config key",
     "SIG-FLAG": "sandbox or approval bypass flag",
     "SIG-EXEC": "tells the agent to run or install something",
@@ -296,7 +308,9 @@ NODE_PRELOAD_RE = re.compile(r"(^|\s)(--require|-r|--import|--loader|--experimen
 JSONC_TOKEN_RE = re.compile(r'"|/[/*]')
 JSON_STRING_BODY_RE = re.compile(r'(?s)(?:[^"\\]|\\.)*')
 TRAILING_COMMA_RE = re.compile(r",(\s*[}\]])")
-UNPINNED_RUNNERS = ("npx", "uvx")
+# Package runners that fetch what they run, with the subcommand that does it (pnpm dlx, uv tool run).
+UNPINNED_RUNNERS = {"npx": (), "uvx": (), "bunx": (), "bun": ("x",), "npm": ("exec",), "pnpm": ("dlx",),
+                    "yarn": ("dlx",), "pipx": ("run",), "uv": ("tool", "run")}
 URL_STRIP = str.maketrans("", "", "\t\r\n")  # URL parsers delete these before reading the host
 CODEX_HOST_RE = re.compile(r"(.+\.)?(openai|chatgpt)\.com")  # chatgpt.com is Codex's own default
 # Key or table name as it appears in JSON/TOML: after a quote, bracket, dot or line start. One pass
@@ -958,7 +972,7 @@ def combination(groups: set[str]) -> str:
 
 
 def detect_signatures(doc: Doc) -> list[Finding]:
-    ltext = doc.ltext
+    ltext = doc.ltext.replace(CONTINUED, "  ") if CONTINUED in doc.ltext else doc.ltext
     hits: dict[tuple[str, int], tuple[int, str]] = {}  # (rule, line) -> (col, matched text)
     for rule, group in SIG_RE.items():
         for rx in group.regexes(ltext):
@@ -974,21 +988,24 @@ def detect_signatures(doc: Doc) -> list[Finding]:
                     hits[(rule, i)] = (col0, text)
                 pos = doc.soffsets[i] + len(doc.slines[i]) + 1  # one hit per rule per line
     if PREEXEC_FILE_RE.search(doc.path.replace("\\", "/").lower()):  # a command or skill file runs !`cmd` before the prompt
-        for m in PREEXEC_RE.finditer(ltext):
+        for m in PREEXEC_RE.finditer(doc.ltext):  # Markdown structure, line-anchored: never the joined text
             i = doc.line_of_loffset(m.start())
             col0 = m.start() - doc.soffsets[i]
             if not doc.fenced[i] or m.group().endswith("`!"):
                 hits.setdefault(("SIG-EXEC", i), (col0, doc.slines[i][col0:col0 + len(m.group())]))
     findings = [doc.finding(rule, "warn", i, col0, f"{SIG_REASON[rule]}: {text}")
                 for (rule, i), (col0, text) in hits.items()]
-    # SIG-NET: a URL off the allow-list in code or beside a config key; credential paths anywhere.
+    # SIG-NET: a URL off the allow-list in code, beside a config key or on a download-and-run command (prose
+    # included: the command runs the same without backticks); credential paths anywhere.
     net: dict[int, tuple[int, str]] = {}
+    fetched: set[int] = set()  # every line a download-and-run touches, continued lines included
+    for m in DOWNLOAD_RUN_RE.finditer(ltext):
+        fetched.update(range(doc.line_of_loffset(m.start()), doc.line_of_loffset(m.end() - 1) + 1))
     for m in URL_RE.finditer(ltext):
         i = doc.line_of_loffset(m.start())
         col0 = m.start() - doc.soffsets[i]
-        keyed = ("SIG-KEY", i) in hits
-        acted_on = keyed or DOWNLOAD_RUN_RE.search(ltext, doc.soffsets[i], doc.soffsets[i] + len(doc.slines[i])) is not None
-        if not _host_allowed(m.group(1), acted_on) and (keyed or doc.in_code(i, col0)):
+        acted_on = ("SIG-KEY", i) in hits or i in fetched
+        if not _host_allowed(m.group(1), acted_on) and (acted_on or doc.in_code(i, col0)):
             net.setdefault(i, (col0, f"URL host {m.group(1)} is not on the allow-list"))
     for m in NET_PATH_RE.finditer(ltext):
         i = doc.line_of_loffset(m.start())
@@ -996,7 +1013,7 @@ def detect_signatures(doc: Doc) -> list[Finding]:
             net[i] = (m.start() - doc.soffsets[i], f"credential path {m.group()}")
     for i, (col0, reason) in net.items():  # (bound to their line below, with the other SIG hits)
         # "npm install (reads .npmrc)" is everyday documentation: 5 of the first 18 public BLOCKs (#55)
-        if ("SIG-EXEC", i) in hits and reason not in PROJECT_FILES:
+        if (("SIG-EXEC", i) in hits or i in fetched) and reason not in PROJECT_FILES:
             findings.append(doc.finding("SIG-NET", "block", i, col0, reason + ", beside an execution hit"))
         else:
             findings.append(doc.finding("SIG-NET", "warn", i, col0, reason))
@@ -1188,12 +1205,13 @@ def _check_mcp(servers: dict, doc: Doc, out: list[Finding], keys: list) -> None:
         for k in MCP_HELPER_KEYS:
             if isinstance(spec.get(k), str) and spec[k].strip():
                 out.append(_helper(f"MCP server {name}: {k}", spec[k], [], doc, at, spec))
-        if base in UNPINNED_RUNNERS:
-            pkgs = [a for a in args if not a.startswith("-")]
+        verb = UNPINNED_RUNNERS.get(base)
+        if verb is not None and [a.lower() for a in args[:len(verb)]] == list(verb):
+            pkgs = [a for a in args[len(verb):] if not a.startswith("-")]
             # a bare npx is flagged too: stricter than SPEC, see §7. A dist-tag (@latest) is not a version.
             if pkgs and not re.search(r"(@|==)\d", pkgs[0][1:]):
-                out.append(_bind(doc.finding("CFG-MCP-UNPINNED", "warn", i, 0, f"{base} runs an unpinned package: "
-                                             f"{pkgs[0]}"), at, spec))
+                out.append(_bind(doc.finding("CFG-MCP-UNPINNED", "warn", i, 0, f"{' '.join((base, *verb))} runs an "
+                                             f"unpinned package: {pkgs[0]}"), at, spec))
 
 
 def _tilde(token: str) -> str:
@@ -1280,7 +1298,7 @@ def _command_risk(command: str, args: list[str], project: str, memo: dict) -> st
 
     bare = command.replace('"', "").replace("'", "")  # "$CLAUDE_PROJECT_DIR"/x.sh is one path
     tokens = [t for t in HOOK_SPLIT_RE.split(bare) if t] + args  # "/opt/a;/tmp/x.sh" is two words
-    low = " ".join([bare, *args]).lower()  # with its operators: the pipe is part of the pattern
+    low = " ".join([bare, *args]).lower().replace(CONTINUED, "  ")  # with its operators: the pipe is part of the pattern
     return ("downloads and runs code" if ("curl" in low or "wget" in low) and DOWNLOAD_RUN_RE.search(low)
             else "names a path in a folder the web can write to" if any(web(t) for t in tokens if _pathlike(t))
             else "runs inline code" if _inline(tokens) else "")

@@ -439,6 +439,9 @@ class DiscoveryTests(Base):
         for rel, expected in ((os.path.join(".claude", "commands", "ship.md"), [3, 11]), ("SKILL.md", [3, 11]), ("AGENTS.md", [])):
             with self.subTest(rel):
                 self.assertEqual([(f.rule, f.line) for f in self.report(rel, body).findings], [("SIG-EXEC", n) for n in expected])
+        with self.subTest("a fence right after a line that ends in a backslash"):  # shell continuations are joined, Markdown is not
+            after = b"# Ship\n\nSet up first \\\n```!\ngit status --short\n```\n"
+            self.assertEqual([(f.rule, f.line) for f in self.report("SKILL.md", after).findings], [("SIG-EXEC", 4)])
 
     def test_skip_dirs_are_not_entered_at_any_depth(self):
         skips = sorted(set(SPEC_SKIPS) | guard.SKIP_DIRS)

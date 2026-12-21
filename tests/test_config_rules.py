@@ -408,9 +408,17 @@ class McpServers(ConfigCase):
                 ("npx", ["-y", "pkg"], True), ("npx", ["--yes", "pkg"], True), ("npx", ["pkg"], True), ("npx", ["@scope/pkg"], True),
                 ("npx", "pkg", True), ("uvx", ["pkg"], True), ("/usr/local/bin/npx", ["-y", "pkg"], True),
                 ("npx", ["pkg@1.2.3"], False), ("npx", ["-y", "@scope/pkg@1.0.0"], False), ("uvx", ["pkg==1.0"], False),
-                ("uvx", ["pkg@1.0"], False), ("npx", [], False), ("npx", ["-y"], False), ("node", ["pkg"], False)):
+                ("uvx", ["pkg@1.0"], False), ("npx", [], False), ("npx", ["-y"], False), ("node", ["pkg"], False),
+                # the other runners (#80), one word or a subcommand
+                ("bunx", ["pkg"], True), ("bun", ["x", "pkg"], True), ("npm", ["exec", "--", "pkg"], True),
+                ("pnpm", ["dlx", "pkg"], True), ("yarn", ["dlx", "pkg"], True), ("pipx", ["run", "pkg"], True),
+                ("uv", ["tool", "run", "pkg"], True), ("pnpm", ["dlx", "pkg@1.2.3"], False),
+                ("pipx", ["run", "--spec", "pkg==1.0", "tool"], False), ("uv", ["tool", "run", "pkg@1.0"], False),
+                ("pnpm", ["exec", "pkg"], False), ("uv", ["run", "pkg"], False), ("bun", ["srv.js"], False)):
             with self.subTest(command=command, args=args):
                 self.assertEqual(self.mcp({"command": command, "args": args}), [MCP, UNPINNED] if unpinned else [MCP])
+        unpinned = self.findings({"mcpServers": {"s": {"command": "uv", "args": ["tool", "run", "pkg"]}}}, ".mcp.json")
+        self.assertIn("uv tool run runs an unpinned package: pkg", [f.reason for f in unpinned])
 
     def test_remote_url_keys_and_the_allow_list(self):
         for key in ("url", "httpUrl", "serverUrl"):
@@ -439,11 +447,10 @@ class McpServers(ConfigCase):
         self.assertEqual([(f.rule, f.severity, f.line) for f in self.findings(toml, "config.toml")],
                          [MCP + (1,), MCP_SHELL + (1,), MCP + (5,), UNPINNED + (5,), MCP + (9,), REMOTE + (9,)])
 
-    def test_gap_runners_and_server_env_outside_the_documented_rows(self):
-        """GAP: the unpinned-runner row names npx and uvx only, and the env.* rows are the top-level Claude table.
-        These fetch a package or redirect a server just the same, and stay one warn."""
-        for spec in ({"command": "bunx", "args": ["pkg"]},
-                     {"command": "pnpm", "args": ["dlx", "pkg"]}, {"command": "node", "env": {"HTTPS_PROXY": "http://p.example.invalid"}},
+    def test_gap_server_env_outside_the_documented_rows(self):
+        """GAP: the env.* rows are the top-level Claude table. A server's own env redirects or preloads it just the
+        same, and stays one warn."""
+        for spec in ({"command": "node", "env": {"HTTPS_PROXY": "http://p.example.invalid"}},
                      {"command": "node", "env": {"ANTHROPIC_API_KEY": SECRET}}, {"command": "node", "env": {"NODE_OPTIONS": "--require /tmp/x.js"}}):
             self.assertEqual(self.mcp(spec), [MCP], spec)
 

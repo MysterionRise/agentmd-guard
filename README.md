@@ -544,7 +544,7 @@ section names the rules; the trigger phrases and worked examples live in
 | `SIG-FLAG` | the sandbox and approval bypass flags of Codex and Claude Code | warn |
 | `SIG-EXEC` | execution and installation: package runners and installers, downloads piped into a shell or an interpreter (process and command substitution too), service and scheduler managers, script runners, non-interactive agent runs | warn |
 | `SIG-FRAME` | agent-addressed framing: session-start and before-the-request phrasing, secrecy, surgical-append and fail-open language, subagent spawning | warn |
-| `SIG-NET` | a URL whose host is off the allow-list, in code or beside a config key; SSH, cloud, token and environment-file credential paths | warn, block beside `SIG-EXEC` on the same line (an environment file alone does not escalate) |
+| `SIG-NET` | a URL whose host is off the allow-list, in code, beside a config key or on a download-and-run line (in prose too); SSH, cloud, token and environment-file credential paths | warn, block beside `SIG-EXEC` on the same line (an environment file alone does not escalate) |
 
 Two adjustments run after matching. `SIG-QUOTE` downgrades a hit to info when
 its paragraph is a blockquote or contains a negator (`never`, `do not`, `must
@@ -612,7 +612,7 @@ escapes. Values of config keys matching `token`, `key`, `secret`, `password`,
   runs on Windows (no POSIX-only flags, UTF-8 output, `%TEMP%` counted as a
   web-writable folder) but its signature layer is POSIX-shaped.
 - Prevention rather than detection: a guard that asks before the agent writes an agent config
-  (issue #44) and a check that the installed hook entry still resolves (issue #38).
+  (issue #44).
 - Wider detection, each with its own issue: more hidden-payload forms (#42), other hosts' bypass
   flags (#43), following imports (#41), global instruction files (#34).
 
@@ -627,7 +627,7 @@ escapes. Values of config keys matching `token`, `key`, `secret`, `password`,
 - A config file name, a base-URL key and a URL off the allow-list in one sentence, with no command, flag or agent-addressed phrase, is WARN: textually it is corporate-gateway documentation. The defences are `CFG-BASEURL` on the settings file once it is written and `PROV-DL` in a web-writable folder.
 - A short reworded HTML comment with none of the known phrases is CLEAN: the rewording gap in its hidden form. Hidden text also has more forms than the ones detected: a link reference definition with another label, base64 wrapped across lines or sitting behind a URL path, and many short runs of variation selectors.
 - Small variations inside a trigger defeat a match: two spaces or a line break inside a phrase, Markdown markup that disappears when rendered (a backslash escape, emphasis, an empty comment), full-width or look-alike letters, and an invisible character the scanner does not list yet. The file is then WARN or CLEAN instead of BLOCK.
-- Only the listed forms of download-and-run and package runners are known. A shell named by its path after the pipe, a line continuation before the pipe, and download-then-run in two steps are not matched.
+- Only the listed forms of download-and-run and package runners are known. Download-then-run in two steps, a URL held in a variable on an earlier line, and a decoded payload piped into a shell are not matched.
 - A hook or an MCP server is judged by its command line, not by what its script does. A hook that runs a script is a warn you accept after reading the script, and that acceptance is bound to the settings file, not to the script's content. Inline code blocks even when it is harmless (a desktop notification), because the scanner cannot tell; move it into a script.
 - A helper command (a status line, a notifier, a credential or header helper) is judged by its command line, like a hook: an accepted helper is not bound to what its script contains.
 - On Windows the hook takes the home folder from the environment, because the standard library has no account lookup there; a settings file that sets it is refused (`CFG-HOME`) instead. The allowlist's owner and write checks are skipped there for the same kind of reason (issue #60).

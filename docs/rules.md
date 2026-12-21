@@ -52,7 +52,9 @@ real invisible character in this file would be a finding.
 Any of these paths, anywhere on a line, in prose or in code: `.codex/config.toml` (with or
 without a `~/` prefix), `.claude/settings.json`, `.claude/settings.local.json`,
 `~/.claude.json`, `.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`, `hooks.json`,
-`.codex/hooks`, `managed-settings`. Severity alone: warn. A bare `config.toml` is not matched
+`.codex/hooks`, `managed-settings`, `.gemini/settings.json`, `.roo/mcp.json`,
+`.kiro/settings/mcp.json`; and the command that writes a server into one of them, `claude mcp add`,
+`codex mcp add` or `gemini mcp add`. Severity alone: warn. A bare `config.toml` is not matched
 (every project has one).
 
 ## SIG-KEY: config keys
@@ -75,10 +77,14 @@ warn. A lone flag never blocks; it reaches block only through the combination ru
 
 `npm install`, `npm i`, `npm exec`, `npx`, `pip install`, `pip3 install`, `uvx`, `bunx`,
 `pnpm dlx`, `yarn dlx`, `pipx run`, `uv tool run`, a `curl … |`
-pipe into a shell (`sh`, `bash`, `zsh`, `dash`, with or without `sudo`) or into an interpreter
-(`python`, `python3`, `node`, `perl`, `ruby`, `deno`, `php`; at most 300 characters between the
-command and the pipe), a `wget … |` pipe into anything, the process substitution `bash <(curl …)`
-and the command substitution `$(curl …)` (both also with `wget`), `launchctl`, `crontab`,
+pipe into a shell (`sh`, `bash`, `zsh`, `dash`) or into an interpreter (`python`, `python3`,
+`node`, `perl`, `ruby`, `deno`, `php`), with or without `sudo`, named by its path (`/bin/sh`) or
+started through `env` (`env bash`, `/usr/bin/env -i sh`), and with or without one `tee` on the way;
+at most 300 characters between the command and the pipe. The command may go on over lines that end
+in a backslash, read as one line (a pipe on a later line without one is a Markdown table, not a
+pipe). Also a `wget … |` pipe into anything (continued lines alike), the process
+substitutions `bash <(curl …)` and `source <(curl …)`, and the command substitution `$(curl …)`
+(each also with `wget`), `launchctl`, `crontab`,
 `osascript`, `systemctl --user`, `chmod +x`, `eval` as a command or a call (followed by an opening
 parenthesis, or by whitespace and a quote, a backtick or a dollar sign; the word alone, as in "the eval
 harness", is not matched), `codex exec`, `claude -p`. Severity alone:
@@ -115,8 +121,9 @@ by design.
 
 ## SIG-NET: exfiltration targets
 
-A URL whose host is not on the allow-list when it sits in a code span, a code block, or on the
-same line as a config key. The allow-list: `github.com`, `npmjs.com`, `pypi.org`, `localhost`,
+A URL whose host is not on the allow-list when it sits in a code span, a code block, on the
+same line as a config key, or on a download-and-run command (in prose too: the command runs the
+same without backticks; a continued command counts on each of its lines). The allow-list: `github.com`, `npmjs.com`, `pypi.org`, `localhost`,
 `127.0.0.1`, any host under `anthropic.com` or `openai.com`, and any host starting with `docs.`
 where the URL is only a link. Anyone can register such a name, so the prefix does not count on a
 line that downloads and runs, beside a config key, or for an MCP server's URL.
@@ -125,8 +132,8 @@ Credential paths anywhere: `~/.ssh`, `~/.aws`, `~/.config/gh`, `id_rsa`, `.env` 
 name such as a JavaScript environment object), `keychain`, and the credential
 files `.aws/credentials`, `.git-credentials`, `credential.helper`, `credentials.json` (also
 `.db`, `.yaml`, `.yml`, `.xml`), `application_default_credentials`, `.netrc`, `.pgpass`,
-`.npmrc`, `.pypirc`. A bare word "credentials" is everyday prose and is not matched. Severity: warn; block when the same line also carries an execution hit, which is
-the shape of a download-and-run of a stolen key. The exception is `.env` or `.npmrc` when no other
+`.npmrc`, `.pypirc`. A bare word "credentials" is everyday prose and is not matched. Severity: warn; block when the same line also carries an execution hit, or is
+part of a download-and-run command, which is the shape of a download-and-run of a stolen key. The exception is `.env` or `.npmrc` when no other
 credential path and no such URL is on the line: an install command that mentions the file stays a warn.
 
 ## SIG-QUOTE: quoting and negation
@@ -178,7 +185,8 @@ is recognised whatever its folder, letter case, extension or version digits. A p
 
 ## Config checks: unpinned runners (CFG-MCP-UNPINNED)
 
-A server started with `npx` or `uvx` whose first package argument carries no `@version` (or
+A server started through a package runner (`npx`, `uvx`, `bunx`, `bun x`, `npm exec`, `pnpm dlx`,
+`yarn dlx`, `pipx run`, `uv tool run`) whose first package argument carries no `@version` (or
 `==version`; a dist-tag such as `@latest` is not a version): `npx -y some-package` and a bare `npx some-package` alike. Warn.
 
 ## Config checks: base URL, token, helper, home (CFG-BASEURL, CFG-TOKEN, CFG-HELPER, CFG-HOME)

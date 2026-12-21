@@ -80,8 +80,28 @@ Rule ids are named, never their trigger phrases: see `docs/rules.md` for those.
 - `SIG-EXEC` knows the other download-and-run package runners beside the two it already listed
   (#80); `docs/rules.md` names them. The public corpus (`tests/corpus/real`, 50 real agent files)
   still reports 33 CLEAN / 17 WARN / 0 BLOCK.
+- `CFG-MCP-UNPINNED` covers the same runners when they start an MCP server (#80, the config side):
+  the one-word runner and the runners that take a subcommand (the dlx, run, tool run, exec and x
+  forms). It covered two runners before.
+- `SIG-CFG` knows the config files of Gemini, Roo and Kiro that discovery already reads, and the
+  command-line verb of Claude Code, Codex and Gemini that registers an MCP server (part of #43):
+  that verb wrote a server into a config file without any finding. Like the other config targets
+  it combines with a run or install command in the same section.
 
 ### Fixed
+
+- Download-and-run piped into a shell is matched in the shapes that run the same (#81): the shell
+  named by its path or started through `env`, a `tee` on the way, the command continued over lines
+  that end in a backslash (the URL on any of them), and process substitution into `source`. Each
+  was WARN or CLEAN where the plain form is BLOCK. A download-and-run line also makes an off-list
+  host `SIG-NET` in prose, not only in code: the command runs the same without backticks. A pipe
+  on a later line without a backslash, as in a Markdown table, is not a pipe. `make corpus` (945
+  real agent files): 714 CLEAN / 231 WARN / 0 BLOCK before and after, no finding changes; the
+  public corpus pins are unchanged.
+- A 2 MB file of long lines dense with the download command's name took 2.3 seconds to scan, over
+  the budget SECURITY.md promises: each occurrence read the next 300 characters looking for a
+  pipe. The match now stops at the next occurrence, which finds the same lines; that file takes
+  0.6 seconds. A timing test covers it, and the same lines joined by line continuations.
 
 - `CFG-HOOK` reads every key a host takes a hook's command from, not only `command`: `bash` and
   `powershell` (GitHub Copilot's hook files), `exec`, and the Windows forms. An entry with its

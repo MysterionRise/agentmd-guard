@@ -208,6 +208,13 @@ class PerformanceTests(ScannerTestCase):
         # linear; the unbounded spec-literal form backtracks for minutes here. Guards that bound.
         self.scan_generated("curlflood.md", self.fill(b"curl ", 0))
 
+    def test_perf_curl_flood_in_lines_and_continued_lines(self):
+        # 3,000-character lines dense with "curl " and a URL: every start read 300 characters (2.3 s in 0.3.1)
+        # until the body learned to stop at the next "curl ". The same lines ending in a backslash, which the
+        # signature pass joins into one 2 MB command: 27 s when the pattern followed continued lines itself.
+        for name, end in (("curllines.md", b""), ("curlcontinued.md", b"\\")):
+            self.scan_quiet(name, self.fill(b"curl " * 600 + b"https://x.invalid/ " + end, 1))
+
     def test_perf_framing_phrase_per_line_one_paragraph(self):
         # 2 MB, no blank line, a framing phrase on every line: ~65k matches in one paragraph. The
         # SIG-QUOTE exception must stay linear (a per-match rescan of the paragraph took minutes
