@@ -48,6 +48,18 @@ payloads or working bypasses in public issues.
   gaps"); file an ordinary issue describing the shape of the text, using the scanner's
   own escaped `--json` excerpt rather than the file.
 
+## Verifying a release
+
+- The README names the SHA-256 of the current release's `agentmd_guard.py`, and its quickstart
+  compares the download with it. `--version` prints the digest of the copy that is running.
+- From v0.4.1 on, releases are immutable: GitHub locks the files and the tag when a release is
+  published and signs an attestation for it. With the GitHub CLI and the release's tag,
+  `gh release verify TAG -R MysterionRise/agentmd-guard` checks the release, and
+  `gh release verify-asset TAG agentmd_guard.py -R MysterionRise/agentmd-guard` checks a
+  downloaded file against it. Releases before v0.4.1 are not locked.
+- A release file that does not match the digest the README named at its tag, or that fails the
+  attestation check, is in scope: report it.
+
 ## Supported versions
 
 The latest release only. `--version` says which copy you are running.

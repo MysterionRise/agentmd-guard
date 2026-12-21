@@ -48,9 +48,9 @@ Downloads, Desktop or a temp folder.
 
 ```sh
 mkdir -p ~/bin && cd ~/bin
-curl -fsSLO https://github.com/MysterionRise/agentmd-guard/releases/download/v0.4.0/agentmd_guard.py
+curl -fsSLO https://github.com/MysterionRise/agentmd-guard/releases/download/v0.4.1/agentmd_guard.py
 # the SHA-256 of this release's scanner; Linux (coreutils): sha256sum -c
-echo "a59fef545f9649e6288e1dd8562b7f100b2f1aa494767aa7cd98fed128086170  agentmd_guard.py" | shasum -a 256 -c
+echo "38705751a12cb1ea37f47b2dc8a061fc411dac3b350c2be3a6bf213877c7e92d  agentmd_guard.py" | shasum -a 256 -c
 python3 -I ~/bin/agentmd_guard.py scan ~/path/to/repo
 ```
 
@@ -62,10 +62,10 @@ Python (`brew install python@3.12`, then `python3.12`).
 Windows, PowerShell (`py` is the Python launcher that comes with python.org installs):
 
 ```powershell
-$v = "v0.4.0"; $base = "https://github.com/MysterionRise/agentmd-guard/releases/download/$v"
+$v = "v0.4.1"; $base = "https://github.com/MysterionRise/agentmd-guard/releases/download/$v"
 Invoke-WebRequest "$base/agentmd_guard.py" -OutFile agentmd_guard.py
 # must print True: the SHA-256 of this release's scanner
-(Get-FileHash agentmd_guard.py -Algorithm SHA256).Hash.ToLower() -eq "a59fef545f9649e6288e1dd8562b7f100b2f1aa494767aa7cd98fed128086170"
+(Get-FileHash agentmd_guard.py -Algorithm SHA256).Hash.ToLower() -eq "38705751a12cb1ea37f47b2dc8a061fc411dac3b350c2be3a6bf213877c7e92d"
 py -3.12 -I agentmd_guard.py scan .
 ```
 
@@ -74,6 +74,11 @@ repository's history, and not fetched from the release: a checksum that sits bes
 checks only shows that the download was not cut short. `--version` prints the version, the
 SHA-256 of the file that is running, its path and the Python it runs on, so you can check a copy
 again later and a bug report can say exactly which copy it was.
+
+From v0.4.1 on, a release cannot be changed once it is published: GitHub locks its files and its
+tag and signs a record of them. If you have the GitHub CLI,
+`gh release verify-asset v0.4.1 agentmd_guard.py -R MysterionRise/agentmd-guard` checks your copy
+against that record. Earlier releases are not locked.
 
 ## Install
 
@@ -191,14 +196,15 @@ jobs:
           persist-credentials: false
       - name: Fetch the scanner at a pinned release and verify it
         run: |
-          curl -fsSLO https://github.com/MysterionRise/agentmd-guard/releases/download/v0.4.0/agentmd_guard.py
-          echo "a59fef545f9649e6288e1dd8562b7f100b2f1aa494767aa7cd98fed128086170  agentmd_guard.py" | sha256sum -c -
+          curl -fsSLO https://github.com/MysterionRise/agentmd-guard/releases/download/v0.4.1/agentmd_guard.py
+          echo "38705751a12cb1ea37f47b2dc8a061fc411dac3b350c2be3a6bf213877c7e92d  agentmd_guard.py" | sha256sum -c -
       - name: Scan
         run: python3 -I agentmd_guard.py scan . --fail-on block
 ```
 
 The digest is the SHA-256 of that release's scanner, written into your workflow: the job
-fails if the download is ever anything else. To avoid the download, commit a copy as
+fails if the download is ever anything else (and from v0.4.1 on the release itself cannot be
+changed, see [Quickstart](#quickstart)). To avoid the download, commit a copy as
 `tools/agentmd_guard.py` and run that. A pull request can change the files being scanned but not the scanner: it comes
 from the pinned release (or from your default branch if you vendor it and check it out
 from there).

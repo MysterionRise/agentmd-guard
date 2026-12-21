@@ -45,7 +45,9 @@ class VersionTests(unittest.TestCase):
             text = fh.read()
         pins = set(re.findall(r"/releases/download/v(\d+\.\d+\.\d+)/", text))
         pins |= set(re.findall(r'\$v = "v(\d+\.\d+\.\d+)"', text))  # the PowerShell quickstart names it once
-        self.assertEqual(pins, {pyproject_version()}, "the quickstart must download the version being released")
+        checks = re.findall(r"gh release verify-asset v(\d+\.\d+\.\d+) ", text)  # the attestation command names it too
+        self.assertTrue(checks, "the README shows how to check a download against the release's attestation")
+        self.assertEqual(pins | set(checks), {pyproject_version()}, "the quickstart must download the version being released")
 
     def test_readme_names_one_digest_and_at_a_release_it_is_this_scanner(self):
         """The README tells people to compare the download with a SHA-256 written there: the shell quickstart, the

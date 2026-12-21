@@ -6,8 +6,17 @@ Rule ids are named, never their trigger phrases: see `docs/rules.md` for those.
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-21
+
+No change to what the scanner reports: the file differs from 0.4.0 in its version only. This is
+the first release that cannot be changed after it is published. GitHub locks its files and its
+tag and signs an attestation for it; the README quickstart and SECURITY.md ("Verifying a
+release") show the two checks. Releases up to 0.4.0 are not locked.
+
 ### Changed
 
+- Releases are immutable from this one on (a repository setting), and each carries a signed
+  attestation that the GitHub CLI can check a downloaded file against.
 - The README compares the downloaded scanner with a SHA-256 written in the README itself, in the
   shell quickstart, the PowerShell one and the CI snippet. They used to fetch `SHA256SUMS` from
   the same release, which shows that a download was not cut short and nothing more. A test checks
