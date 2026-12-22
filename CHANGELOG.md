@@ -11,8 +11,7 @@ Rule ids are named, never their trigger phrases: see `docs/rules.md` for those.
 - `accept` printed a secret when it sat inside the entry it listed: a value under a secret-looking
   key (a server's `env` or `headers`), or the item after a secret-looking flag in an argument list.
   Only URL credentials and well-known token prefixes were replaced there. Both are now shown as
-  `<redacted, N chars>`, as in every other output, and the list says when a value was left out so
-  you read it in the file. The text went to the terminal that ran `accept`, and into the transcript
+  `<redacted, N chars>`, as in every other output. The text went to the terminal that ran `accept`, and into the transcript
   when an agent session ran it. In `accept` since 0.4.0.
 
 ### Fixed
@@ -22,6 +21,13 @@ Rule ids are named, never their trigger phrases: see `docs/rules.md` for those.
   to a line, and says how many lines follow. Found on the maintainer's own Codex config, where ten
   of one server's fifteen `env` variables sat past the cut. What an entry binds did not change:
   entries written by 0.4.0 and 0.4.1 still match.
+- The list named less than an entry binds in two more places. A hook's matcher was shown as a digest,
+  and the file's environment tables, which can redirect the command a hook or server runs through a
+  variable, were not shown at all. Both are printed now, the tables once per file.
+- Whoever writes a config file picks its keys and flags, so a script path could be put behind a
+  secret-looking one and be listed as redacted. The list now ends with every value it did not show,
+  by its place in the entry, and says when one looks like a path or a command. Found, like the line
+  above, in the red-team round before this release.
 - In the same list, a second finding about one server or hook (`CFG-MCP` and `CFG-MCP-UNPINNED`
   on an unpinned runner) points at the first instead of printing the entry again, and an entry
   bound to the whole file says so.

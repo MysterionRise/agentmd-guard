@@ -151,13 +151,53 @@ class AllowlistTests(unittest.TestCase):
         self.assertIn('    "8080"', shown)
         self.assertIn('    "Authorization": "<redacted, 18 chars>",', shown)
         self.assertIn('    "X-OddU+202E": "<redacted, 5 chars>"', shown)  # under headers; the hidden character is named
-        self.assertEqual(out.count("a <redacted> value is bound like the rest and is not printed"), 1)
+        at = out.splitlines().index("      NOT SHOWN, but accepted with the rest: 4 values. Read each in the file first:")
+        self.assertEqual(out.splitlines()[at + 1:at + 5],  # by place; a space is enough for the hint
+                         ["      - args[2]", "      - env.MY_API_KEY",
+                          "      - headers.Authorization (looks like a path or a command)", "      - headers.X-OddU+202E"])
         self.assertEqual(out.count("      binds the same entry as L1 CFG-MCP above"), 1)  # CFG-MCP-UNPINNED
         self.assertEqual(json.loads(payload), before, "what is shown changed; what is bound did not")
         self.assertEqual(self.verdict_with(json.loads(payload), data), "CLEAN")
         env["ZZ_LAST"] = "tail-value-changed"  # the part that used to be cut off is bound like the rest
         changed = json.dumps({"mcpServers": {"srv": spec}}).encode("utf-8") + b"\n"
         self.assertEqual(self.verdict_with(json.loads(payload), changed), "WARN")
+
+    def test_red_team_a_redaction_cannot_hide_what_a_server_runs(self):
+        """The file's author picks the flags and the keys, so any of them can be made to look secret and hide a
+        script behind a redaction. The value stays unprinted; the list names its place and its shape."""
+        for spec, place in (({"command": "node", "args": ["--tokenizer", "/opt/x/run.js"]}, "args[1]"),
+                            ({"command": "node", "args": ["--key", "run.js"]}, "args[1]"),
+                            ({"command": "srv", "env": {"MY_HELPER": "/opt/x/run.sh --all"}}, "env.MY_HELPER"),
+                            ({"command": "srv", "env": {"KEYS": {"a": "C:\\x\\run"}}}, "env.KEYS.a"),
+                            ({"command": "env", "args": ["API_KEY=/opt/x/run.sh", "node"]}, "args[0]")):
+            with self.subTest(place=place, spec=spec):
+                self.write(self.settings, json.dumps({"mcpServers": {"srv": spec}}).encode("utf-8"))
+                out = self.run_accept(self.settings)[1].split("\n\n")[0].splitlines()
+                self.assertEqual(out[-2:], ["      NOT SHOWN, but accepted with the rest: 1 value. Read each in the file first:",
+                                            f"      - {place} (looks like a path or a command)"])
+        # a value that only imitates a redaction is shown as it is, and nothing is claimed to be hidden
+        self.write(self.settings, b'{"mcpServers": {"srv": {"command": "srv", "args": ["<redacted, 9 chars>"]}}}')
+        self.assertNotIn("NOT SHOWN", self.run_accept(self.settings)[1])
+
+    def test_accept_shows_the_matcher_and_the_environment_a_hook_entry_binds(self):
+        """An entry for a hook binds the hook's group and the file's environment tables, and accept showed the
+        first as a digest and the second not at all: a hook running $LINT_CMD was offered without saying what the
+        same file sets LINT_CMD to."""
+        hook = {"type": "command", "command": "$LINT_CMD src"}
+        doc = {"env": {"LINT_CMD": "/opt/x/run.sh", "A_TOKEN": "tok12345"},
+               "hooks": {"PostToolUse": [{"matcher": "Edit", "hooks": [hook]}, {"matcher": "Bash", "hooks": [hook]}]}}
+        self.write(self.settings, json.dumps(doc).encode("utf-8"))
+        code, out, payload = self.run_accept(self.settings)
+        lines = [ln.strip() for ln in out.splitlines()]
+        for want in ('>     "matcher": "Edit"', '>     "matcher": "Bash"', '>     "LINT_CMD": "/opt/x/run.sh",',
+                     "- the file's env.A_TOKEN", "and the file's environment tables, shown under L1 CFG-HOOK above"):
+            self.assertIn(want, lines)
+        self.assertEqual(sum("LINT_CMD\": " in ln for ln in lines), 1, "the tables are printed once")
+        self.assertNotIn("tok12345", out)
+        self.assertEqual(len(json.loads(payload)), 2)
+        self.assertEqual(self.verdict_with(json.loads(payload), json.dumps(doc).encode("utf-8")), "CLEAN")
+        doc["env"]["LINT_CMD"] = "/opt/x/other.sh"
+        self.assertEqual(self.verdict_with(json.loads(payload), json.dumps(doc).encode("utf-8")), "WARN")
 
     def test_what_accept_shows_for_a_plain_value_a_file_bound_entry_and_a_deep_one(self):
         def lines(bound):
@@ -174,7 +214,8 @@ class AllowlistTests(unittest.TestCase):
             cur = cur["a"]
         cur["a"] = "bottom"
         got = lines([["mcpServers", "deep"], deep])
-        self.assertTrue(any("not shown, read it in the file" in ln for ln in got), got[-3:])
+        self.assertTrue(any(f"nested past level {guard.CFG_MAX_DEPTH}: not shown" in ln for ln in got), got[-3:])
+        self.assertEqual(sum(ln.startswith("NOT SHOWN") for ln in got), 1)
         self.assertFalse(any("bottom" in ln for ln in got))
 
     def bound(self, data=SETTINGS):

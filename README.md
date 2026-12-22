@@ -420,10 +420,12 @@ What an entry means, and why it is safe to have:
 - An accepted hook, helper or MCP server also binds the file's environment tables, since a command
   can be redirected through a variable set there; any change to them brings it back.
 - `accept` prints all of what each entry binds before the command: one key or value to a line,
-  never cut, so a long entry cannot hide its end. A value under a secret-looking key, and the
-  item after a secret-looking flag, is bound like the rest and shown as `<redacted, N chars>`;
-  the list says when that happened, and that value is yours to read in the file. A second
-  finding about the same server or hook points at the first. It prints a command to
+  never cut, so a long entry cannot hide its end, with the file's environment tables where they
+  are part of it. A value under a secret-looking key, and the item after a secret-looking flag, is
+  bound like the rest and shown as `<redacted, N chars>`. Whoever wrote the file chose that key or
+  flag, so the list names each such value under `NOT SHOWN`, and says when it looks like a path or
+  a command: read those in the file before you accept. A second finding about the same server or
+  hook points at the first. It prints a command to
   paste only for a path made of letters, digits and plain punctuation; for any other path it
   names the file and leaves the command to you, because a folder name in a repository you did
   not write is the writer's choice.
@@ -685,7 +687,7 @@ each server it registers is reported.
 As far as reading those lines can tell, none of the 16 was planted. Each has the shape its rule
 exists for, and a person should read the line once. The cost is real, though: in such a
 repository the hooks refuse every prompt until the line changes, because this version cannot
-accept a finding in an instruction file. Run `scan` on your own repositories before you install
+accept a block-level finding. Run `scan` on your own repositories before you install
 the hooks.
 
 The same scan found six false BLOCKs, fixed in 0.3.0: five install notes that mention

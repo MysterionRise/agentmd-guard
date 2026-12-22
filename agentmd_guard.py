@@ -282,6 +282,7 @@ MASK_RES = tuple((re.compile(p, re.IGNORECASE), r) for p, r in (
     (r"\b(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA|AIza|eyJ)[\w.-]{12,}", "<redacted>"),
 ))
 SECRET_FLAG_RE = re.compile(r"--?[\w-]{0,40}" + _SECRET_WORD + r"[\w-]{0,40}", re.IGNORECASE)  # one item of an argv list
+PATHLIKE_RE = re.compile(r"[/\\\s]|\.\w{1,4}$")  # a separator, a space or a file extension
 MASK_HINTS = ("@", "token", "key", "secret", "passw", "auth", "credential", "sk-", "gh", "xox", "akia", "aiza", "eyj")
 MASK_SCAN, REASON_MAX = 2000, 300  # a config reason is masked over its first 2,000 characters, then cut to 300
 CFG_SHELL_COMMANDS = frozenset({"sh", "bash", "zsh", "launchctl", "osascript", "curl", "wget"})
@@ -387,6 +388,9 @@ class Finding:
     # the finding is about. Hashed only when an entry could match it; never printed.
     bound: list | None = dataclasses.field(default=None, repr=False, compare=False)
     digest: str | None = dataclasses.field(default=None, repr=False, compare=False)  # of bound, once
+    # What bound holds only as a digest, for accept to show: the hook group an entry sits in, and the file's
+    # environment tables. References into the parsed file, never hashed from here.
+    beside: dict = dataclasses.field(default_factory=dict, repr=False, compare=False)
 
     def as_json(self) -> dict:
         return {"rule": self.rule, "severity": self.severity, "line": self.line, "col": self.col,
@@ -1347,6 +1351,7 @@ def _check_hooks(hooks: dict, doc: Doc, out: list[Finding], keys: list) -> None:
                     off = " posts to a host off the allow-list" if url and not _host_allowed(url.group(1), True) else " registered"
                     out.append(_bind(doc.finding("CFG-HOOK", "warn", _line_of(doc, str(entry.get("url") or text or kind)), 0,
                                                  f"{event} {kind} hook{off}: {shown or '(nothing to show)'}"), at, bound))
+                    out[-1].beside["group"] = matcher
                     continue
                 judged = [(_command_risk(c, args if k == "command" else [], project, memo), k, c) for k, c in commands]
                 why, key, command = next((j for j in judged if j[0]), judged[0])  # the first that blocks, else the first
@@ -1354,6 +1359,7 @@ def _check_hooks(hooks: dict, doc: Doc, out: list[Finding], keys: list) -> None:
                 where = "" if key == "command" else f' (under "{key}")'
                 out.append(_bind(doc.finding("CFG-HOOK", "block" if why else "warn", _line_of(doc, command), 0,
                                              f"{event} hook {why or 'registered'}{where}: {shown}"), at, bound))
+                out[-1].beside["group"] = matcher
 
 
 def _check_trust(projects: dict, doc: Doc, out: list[Finding], keys: list) -> None:
@@ -1516,9 +1522,12 @@ def _config_findings(data, doc: Doc) -> list[Finding]:
                                                                  "CFG-MCP-UNPINNED")]
     if runs:
         policy = data.get("shell_environment_policy")
-        env = _canon_digest([data.get("env"), policy.get("set") if isinstance(policy, dict) else None])
+        tables = [data.get("env"), policy.get("set") if isinstance(policy, dict) else None]
+        env = _canon_digest(tables)
+        shown = {k: v for k, v in zip(("env", "shell_environment_policy.set"), tables) if v}
         for f in runs:
             f.bound = [*f.bound, env] if env else None
+            f.beside["env"] = shown
     if capped:
         out.append(Finding("CFG-UNPARSEABLE", "warn", 0, 0, "(file)", "cannot parse config (nesting too deep) below "
                            f"level {CFG_MAX_DEPTH}; the levels above were checked", ""))
@@ -1749,28 +1758,35 @@ def offerable(report: FileReport) -> list[Finding]:
     return [f for f in report.findings if _acceptable(f) and (bind_of(f) or report.kind == "config")]
 
 
-def shown_value(value, key: str = "", hide: bool = False, depth: int = 0):
+def shown_value(value, hidden: list[str], at: str = "", key: str = "", hide: bool = False, depth: int = 0):
     """A bound config value as accept prints it: all of it, less what no output may print (SECURITY.md). A value
     under a secret-looking key, at any depth below that key, and the item after a secret-looking flag in an argv
-    list become their length; every other string goes through mask(). Keys are always shown."""
+    list become their length; every other string goes through mask(). Keys are always shown. The file's author
+    chooses the keys and flags, so a redaction can be planted to hide a script: hidden collects where each one
+    is, and says when the value has the shape of a path or a command."""
     hide = hide or bool(SECRET_KEY_RE.search(key))
     if depth > CFG_MAX_DEPTH:
-        return f"<nested past level {CFG_MAX_DEPTH}: not shown, read it in the file>"
+        hidden.append(f"{at} (nested past level {CFG_MAX_DEPTH})")
+        return f"<nested past level {CFG_MAX_DEPTH}: not shown>"
     if isinstance(value, dict):
-        return {str(k): shown_value(v, str(k), hide, depth + 1) for k, v in value.items()}
+        return {str(k): shown_value(v, hidden, f"{at}.{k}" if at else str(k), str(k), hide, depth + 1)
+                for k, v in value.items()}
     if isinstance(value, list):
-        return [shown_value(v, "", hide or (i > 0 and isinstance(value[i - 1], str)
-                                            and bool(SECRET_FLAG_RE.fullmatch(value[i - 1]))), depth + 1)
+        return [shown_value(v, hidden, f"{at}[{i}]", "", hide or (i > 0 and isinstance(value[i - 1], str)
+                                                                  and bool(SECRET_FLAG_RE.fullmatch(value[i - 1]))), depth + 1)
                 for i, v in enumerate(value)]
-    if hide:
-        return f"<redacted, {len(value if isinstance(value, str) else json.dumps(value, default=str))} chars>"
-    return mask(value, None) if isinstance(value, str) else value
+    text = value if isinstance(value, str) else json.dumps(value, default=str)
+    out = f"<redacted, {len(text)} chars>" if hide else mask(value, None) if isinstance(value, str) else value
+    if hide or out != value:
+        hidden.append((at or "the value") + (" (looks like a path or a command)" if PATHLIKE_RE.search(text) else ""))
+    return out
 
 
 def bound_lines(f: Finding, seen: dict) -> list[str]:
     """What an accept entry for f binds, as accept prints it under the finding: every line, never cut, because
     the user accepts what they read there. A second finding about the same server or hook points at the first
-    instead of printing it again; seen maps a bind digest to the first finding that showed it."""
+    instead of printing it again, and so do environment tables; seen maps a digest to the first finding that
+    showed what it is of."""
     digest = bind_of(f)
     if not digest:
         return ["binds the whole file as it is now: any edit to the file brings this finding back"]
@@ -1779,11 +1795,26 @@ def bound_lines(f: Finding, seen: dict) -> list[str]:
         return [f"binds the same {'text' if f.bound[0] == 'lines' else 'entry'} as L{first.line} {first.rule} above"]
     if f.bound[0] == "lines":
         return ["> " + clean(ln) for ln in f.bound[1].split("\n")]
-    body = json.dumps(shown_value(f.bound[1]), ensure_ascii=False, default=str, indent=2).split("\n")
-    note = ["a <redacted> value is bound like the rest and is not printed: read it in the file before you accept"]
-    return [f"binds {clean(json.dumps(f.bound[0], ensure_ascii=False, default=str))}, "
-            f"{len(body)} line{'s' if len(body) > 1 else ''}:", *("> " + clean(ln) for ln in body),
-            *(note if any("<redacted" in ln for ln in body) else [])]
+    hidden: list[str] = []
+
+    def block(label: str, value, whose: str = "") -> list[str]:
+        unseen: list[str] = []
+        body = json.dumps(shown_value(value, unseen), ensure_ascii=False, default=str, indent=2).split("\n")
+        hidden.extend(whose + h for h in unseen)
+        return [f"{label}, {len(body)} line{'s' if len(body) > 1 else ''}:", *("> " + clean(ln) for ln in body)]
+
+    value, group, env = f.bound[1], f.beside.get("group"), f.beside.get("env")
+    if group is not None and value["group"] != "flat":  # bound as a digest; the user reads the matcher itself
+        value = {"group": {k: v for k, v in group.items() if k != "hooks"}, "entry": value["entry"]}
+    out = block(f"binds {clean(json.dumps(f.bound[0], ensure_ascii=False, default=str))}", value)
+    if env:  # a command can name a variable set there
+        first = seen.setdefault(f.bound[2], f)
+        out += block("and the file's environment tables", env, "the file's ") if first is f else \
+            [f"and the file's environment tables, shown under L{first.line} {first.rule} above"]
+    if hidden:
+        out.append(f"NOT SHOWN, but accepted with the rest: {len(hidden)} value{'s' if len(hidden) > 1 else ''}. "
+                   "Read each in the file first:")
+    return out + ["- " + clean(h) for h in hidden]
 
 
 def _detect(path: str, text: str, kind: str, findings: list[Finding], no_prov: bool) -> list[dict]:
