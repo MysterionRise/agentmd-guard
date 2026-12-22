@@ -269,21 +269,25 @@ PREEXEC_RE = re.compile(r"(?m)(?<!\S)!`[^`\n]+`|^[ \t]*`{3,}!")
 IMPORT_RE = re.compile(r"(?m)^@((?:~|\.{1,2})?/\S+|[\w.-]+/\S*|[\w-]+\.[\w.-]+)")
 
 # CFG-* and output hygiene
-SECRET_KEY_RE = re.compile(r"token|key|secret|password|authorization|helper|headers", re.IGNORECASE)
 # Secrets in the text of a config finding (SPEC §2): URL userinfo, secret-looking query values, the argument
 # after a secret-looking flag, KEY=value / "Key: value" pairs, and well-known token prefixes. Every
 # quantifier before a literal is bounded, so a megabyte of one character stays linear.
-_SECRET_WORD = r"(?:token|key|secret|password|passwd|auth|credential)"
+_SECRET_WORD = r"(?:token|key|secret|passw|passphrase|pwd|auth|credential|cookie|bearer|(?<![a-z])(?:pass|pat)(?![a-z]))"
+SECRET_KEY_RE = re.compile(_SECRET_WORD + "|helper|headers", re.IGNORECASE)
 MASK_RES = tuple((re.compile(p, re.IGNORECASE), r) for p, r in (
-    (r"(://)[^/\s:@]{1,80}:[^/\s@]{1,200}@", r"\1<redacted>@"),
-    (r"([?&][\w.-]{0,40}" + _SECRET_WORD + r"[\w.-]{0,40}=)[^&\s]+", r"\1<redacted>"),
+    (r"(://)(?!git@)[^/\s\"'?#]{1,300}@", r"\1<redacted>@"),  # to the last @ before the path; a user alone is a token
+    (r"(://)[^/\s:@\"']{0,80}:(?!\d{1,5}(?:[/?#\s\"']|$))[^\s@\"']{1,200}@", r"\1<redacted>@"),  # a / in the password
+    (r"([?&][\w.-]{0,40}" + _SECRET_WORD + r"[\w.-]{0,40}=)[^&\s\"']+", r"\1<redacted>"),
     (r"(--?[\w-]{0,40}" + _SECRET_WORD + r"[\w-]{0,40}[= ])(?!<redacted)\S+", r"\1<redacted>"),
-    (r"(" + _SECRET_WORD + r"[\w-]{0,40}\s?[=:]\s?(?:bearer\s)?)(?!<redacted)[^\s&]+", r"\1<redacted>"),
-    (r"\b(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA|AIza|eyJ)[\w.-]{12,}", "<redacted>"),
+    (r"(" + _SECRET_WORD + r"[\w-]{0,40}[\"']?\s?[=:]\s?[\"']?(?:(?:bearer|basic|token|digest)\s)?)(?!<redacted)[^\s&\"']+",
+     r"\1<redacted>"),
+    (r"\b(?:sk-|gh[pousr]_|github_pat_|glpat-|[rs]k_(?:live|test)_|xox[baprs]-|AKIA|AIza|eyJ)[\w.-]{12,}", "<redacted>"),
+    (r"\b(?:npm_|hf_)[A-Za-z0-9]{30,}", "<redacted>"),
 ))
 SECRET_FLAG_RE = re.compile(r"--?[\w-]{0,40}" + _SECRET_WORD + r"[\w-]{0,40}", re.IGNORECASE)  # one item of an argv list
 PATHLIKE_RE = re.compile(r"[/\\\s]|\.\w{1,4}$")  # a separator, a space or a file extension
-MASK_HINTS = ("@", "token", "key", "secret", "passw", "auth", "credential", "sk-", "gh", "xox", "akia", "aiza", "eyj")
+MASK_HINTS = ("@", "token", "key", "secret", "pass", "pwd", "auth", "credential", "cookie", "bearer", "_pat", "-pat", "sk-",
+              "gh", "glpat", "k_live", "k_test", "xox", "akia", "aiza", "eyj", "npm_", "hf_")
 MASK_SCAN, REASON_MAX = 2000, 300  # a config reason is masked over its first 2,000 characters, then cut to 300
 CFG_SHELL_COMMANDS = frozenset({"sh", "bash", "zsh", "launchctl", "osascript", "curl", "wget"})
 CURL_PIPE_RE = re.compile(r"curl [^|\n]{0,300}\|")
@@ -362,7 +366,9 @@ UNI_MAX_FINDINGS = 1000  # per file; the rest are classified for the verdict but
 HIDDEN_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"})
 # Variation selectors are Mn, so the categories above miss them; clean() shows every one except a lone U+FE0E or
 # U+FE0F, the text/emoji presentation switch that follows an emoji in ordinary files.
-VS_SHOWN_RE = re.compile("[\ufe00-\ufe0f\U000e0100-\U000e01ef]+")
+# With them, the letters and marks that draw nothing or a blank: a word joiner by another name, Hangul and Braille blanks.
+VS_SHOWN_RE = re.compile("[\ufe00-\ufe0f\U000e0100-\U000e01ef\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180f\u2800\u3164\uffa0]+")
+BLANK_RUN_RE = re.compile("[ \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]{9,}")
 SEV_ORDER = {"info": 0, "warn": 1, "block": 2}
 RANK = {"CLEAN": 0, "WARN": 1, "BLOCK": 2}
 def no_prov_env() -> bool:
@@ -408,6 +414,12 @@ def clean(s: str | None) -> str:
                            else "".join(f"U+{ord(ch):04X}" for ch in m.group()), s)
 
 
+def show(s: str | None) -> str:
+    """clean(), and a long run of blanks as its length: file text must not push itself to the start of a terminal
+    row, where it would read as this tool's own words, nor its end out of sight."""
+    return BLANK_RUN_RE.sub(lambda m: f"<{len(m.group())} spaces>", clean(s))
+
+
 def redact(key: str, value) -> str:
     """Config values under secret-looking keys are never printed."""
     text = value if isinstance(value, str) else json.dumps(value, default=str)  # a TOML date is not JSON
@@ -425,6 +437,13 @@ def mask(text: str, cut: int | None = REASON_MAX) -> str:
         for pattern, repl in MASK_RES:
             text = pattern.sub(repl, text)
     return text if cut is None or len(text) <= cut else text[:cut] + "..."
+
+
+def argv_text(items: list[str]) -> str:
+    """A command line for a finding's reason. The item after a secret-looking flag is replaced whole, blanks in it
+    included, which mask() cannot do once the items are joined."""
+    return " ".join("<redacted>" if i and items[i - 1][:1] == "-" and SECRET_FLAG_RE.fullmatch(items[i - 1]) else a
+                    for i, a in enumerate(items))
 
 
 def excerpt(line: str, col: int = 1) -> str:
@@ -1113,11 +1132,12 @@ SETTINGS_SOURCES = ("user_settings", "project_settings", "local_settings")
 HELPER_KEYS = ("awsAuthRefresh", "awsCredentialExport", "gcpAuthRefresh", "otelHeadersHelper", "otel.headers_helper")
 HELPER_OBJECTS = ("statusLine", "fileSuggestion")
 MCP_HELPER_KEYS = ("headersHelper", "http_headers_helper")  # on one MCP server: prints the headers it sends
+COMMAND_KEYS = frozenset(k.rpartition(".")[2] for k in HELPER_KEYS) | set(MCP_HELPER_KEYS)  # a command, not a secret
 
 
 def _walk(obj, capped: list):
-    """Every (key path, value) pair of a parsed document, depth first in document order. A loop, not
-    recursion: Python 3.14's JSON decoder parses any depth, so the walk must not be the thing that overflows.
+    """Every (key path, value) pair of a parsed document but the plain items of lists, depth first in document
+    order. A loop, not recursion: Python 3.14's JSON decoder parses any depth, so the walk must not be the thing that overflows.
     Below CFG_MAX_DEPTH it stops descending and notes the first such path in capped: what was found above
     stays found (a deep decoy must not discard a real finding)."""
     stack = [((), obj)]
@@ -1129,7 +1149,9 @@ def _walk(obj, capped: list):
             if isinstance(node, (dict, list)):
                 capped[:] = capped or [path]
             continue
-        children = node.items() if isinstance(node, dict) else enumerate(node) if isinstance(node, list) else ()
+        # An item of a list has a number for a name, and no rule asks for one: plain items are not visited.
+        children = node.items() if isinstance(node, dict) else [(i, v) for i, v in enumerate(node) if isinstance(v, (dict, list))] \
+            if isinstance(node, list) else ()
         stack.extend((path + (str(k),), v) for k, v in reversed(list(children)))
 
 
@@ -1204,7 +1226,7 @@ def _check_mcp(servers: dict, doc: Doc, out: list[Finding], keys: list) -> None:
         caps = [m.group(1) for m in urls if m]
         hosts = [_host_of(c) for c in caps]  # the hosts only: a URL may carry a token
         i = _line_of(doc, str(name))
-        shown = " ".join(x for x in (f"{name}:", command, *args, *hosts) if x)
+        shown = " ".join(x for x in (f"{name}:", argv_text([command, *args]), *hosts) if x)
         out.append(_bind(doc.finding("CFG-MCP", "warn", i, 0, f"MCP server registered: {shown}"), at, spec))
         off = [h for c, h in zip(caps, hosts) if not _host_allowed(c, True)]
         if off:
@@ -1330,7 +1352,7 @@ def _helper(label: str, command: str, args: list, doc: Doc, keys: list, value) -
     args = [str(a) for a in args]
     why = _command_risk(command, args, _project_of(doc), {})
     return _bind(doc.finding("CFG-HELPER", "block" if why else "warn", _line_of(doc, command), 0,
-                             f"{label} {why or 'runs a command'}: {' '.join([command, *args])}"), keys, value)
+                             f"{label} {why or 'runs a command'}: {argv_text([command, *args])}"), keys, value)
 
 
 def _check_hooks(hooks: dict, doc: Doc, out: list[Finding], keys: list) -> None:
@@ -1371,7 +1393,7 @@ def _check_hooks(hooks: dict, doc: Doc, out: list[Finding], keys: list) -> None:
                     continue
                 judged = [(_command_risk(c, args if k == "command" else [], project, memo), k, c) for k, c in commands]
                 why, key, command = next((j for j in judged if j[0]), judged[0])  # the first that blocks, else the first
-                shown = " ".join([command, *(args if key == "command" else [])])
+                shown = argv_text([command, *(args if key == "command" else [])])
                 where = "" if key == "command" else f' (under "{key}")'
                 out.append(_bind(doc.finding("CFG-HOOK", "block" if why else "warn", _line_of(doc, command), 0,
                                              f"{event} hook {why or 'registered'}{where}: {shown}"), at, bound))
@@ -1541,7 +1563,8 @@ def _config_findings(data, doc: Doc) -> list[Finding]:
     if runs:
         policy = data.get("shell_environment_policy")
         tables = [data.get("env"), policy.get("set") if isinstance(policy, dict) else None]
-        env = _canon_digest(tables)
+        canon = _canon(tables)
+        env = hashlib.sha256(canon).hexdigest() if canon and len(canon) <= BIND_VALUE_MAX else None  # shown whole too
         shown = {k: v for k, v in zip(("env", "shell_environment_policy.set"), tables) if v}
         for f in runs:
             f.bound = [*f.bound, env] if env else None
@@ -1563,6 +1586,7 @@ class FileReport:
     provenance: dict
     elapsed: float
     sha256: str | None = None      # of the raw bytes; None when the file was skipped
+    is_bound: bool = False         # bind_report() has run
 
     @property
     def verdict(self) -> str:
@@ -1645,16 +1669,39 @@ BOUND = "bound"  # never a 64-digit hex digest, so the two forms cannot collide
 ACCEPT_SHOWN = 20  # entries printed on the accept: line
 HEX64 = re.compile(r"[0-9a-f]{64}")
 BIND_TEXT_MAX = 4000  # a prose unit longer than this is not offered: the user could not read what they accept
+BIND_VALUE_MAX = 20_000  # the same for a config value, as JSON (the longest real one measured has 1,600 characters)
+HASH_MAX = 8_000_000  # characters of config values hashed for one file
+ACCEPT_LIST_MAX = 60_000  # characters accept prints about one file; what is left is offered by the next run
+
+
+def _canon(value) -> bytes | None:
+    """value as canonical JSON; None when it cannot be serialised (nested past what json.dumps can walk): such a
+    value is never accepted, and never crashes the hook."""
+    try:
+        return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True, default=str).encode("ascii")
+    except (RecursionError, ValueError):
+        return None
 
 
 def _canon_digest(value) -> str | None:
-    """SHA-256 of value as canonical JSON; None when it cannot be serialised (nested past what json.dumps can
-    walk): such a value is never accepted, and never crashes the hook."""
-    try:
-        canon = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True, default=str)
-    except (RecursionError, ValueError):
-        return None
-    return hashlib.sha256(canon.encode("ascii")).hexdigest()
+    canon = _canon(value)
+    return None if canon is None else hashlib.sha256(canon).hexdigest()
+
+
+def bind_report(report: FileReport) -> None:
+    """Fill in the digest of every finding an entry may name. A value too long to read is not one of them, and
+    after HASH_MAX characters in one file neither is the rest: values can sit inside each other."""
+    if report.is_bound:
+        return
+    report.is_bound, spent = True, 0
+    for f in report.findings:
+        if f.digest is None and f.bound is not None and _acceptable(f):
+            canon = _canon(f.bound) if spent < HASH_MAX else None
+            spent += len(canon or b"")
+            if canon is None or len(canon) > BIND_VALUE_MAX:
+                f.bound = None
+            else:
+                f.digest = hashlib.sha256(canon).hexdigest()
 
 
 def bind_of(f: Finding) -> str | None:
@@ -1750,30 +1797,48 @@ def apply_allowlist(report: FileReport, allow: Allowlist) -> None:
         return
     real = os.path.realpath(report.path)
     exact, bound = allow.get((real, report.sha256), set()), allow.get((real, BOUND), set())
+    if bound:
+        bind_report(report)
     for f in report.findings:
         if _acceptable(f) and ((f.rule.startswith("CFG-") and (f.rule, f.line) in exact)
-                               or (bound and f.bound is not None and (f.rule, bind_of(f)) in bound)):
+                               or (bound and f.digest is not None and (f.rule, f.digest) in bound)):
             f.severity, f.accepted, f.reason = "info", True, f.reason + " (accepted)"
 
 
-def accept_entries(report: FileReport, shown: int = ACCEPT_SHOWN) -> tuple[list[dict], int]:
-    """Allowlist entries for the warn-level CFG findings of a WARN config report: the first ACCEPT_SHOWN as
-    dicts, and the total. One realpath call, not one per finding (Windows: about a millisecond each)."""
+def accept_entries(report: FileReport, hits: list[Finding] | None = None) -> tuple[list[dict], int]:
+    """Allowlist entries for hits (by default the first ACCEPT_SHOWN findings offered), and how many are offered in
+    all. One realpath call, not one per finding (Windows: about a millisecond each)."""
     if report.kind == "skipped" or report.sha256 is None or report.verdict != "WARN":
         return [], 0
-    hits = offerable(report)
+    offered = offerable(report)
     real, today = os.path.realpath(report.path), datetime.date.today().isoformat()
-    return [{"path": real, "rule": f.rule, "bind": bind_of(f), "level": "warn",
-             "about": clean(f.reason + (f" | {f.excerpt}" if f.excerpt else ""))[:160],
-             "scanner": __version__, "added": today} if bind_of(f) else
-            {"path": real, "sha256": report.sha256, "rule": f.rule, "line": f.line, "scanner": __version__, "added": today}
-            for f in hits[:shown]], len(hits)
+    return [{"path": real, "rule": f.rule, "bind": f.digest, "level": "warn",
+             "about": show(f.reason + (f" | {f.excerpt}" if f.excerpt else ""))[:160],
+             "scanner": __version__, "added": today}
+            for f in (offered[:ACCEPT_SHOWN] if hits is None else hits)], len(offered)
 
 
 def offerable(report: FileReport) -> list[Finding]:
-    """The findings an accept entry can be written for: acceptable, and bound (a prose finding needs its unit;
-    a config finding may fall back to the whole-file form)."""
-    return [f for f in report.findings if _acceptable(f) and (bind_of(f) or report.kind == "config")]
+    """The findings an accept entry can be written for: acceptable, and bound to a value the user can read."""
+    bind_report(report)
+    return [f for f in report.findings if _acceptable(f) and f.digest]
+
+
+def rows(text: str, first: str = "", width: int = 72) -> list[str]:
+    """One line of accept's list as rows that fit a terminal of 80 columns, the later ones marked with a "+": a row
+    the terminal wrapped itself would start at the left edge like this tool's own words."""
+    if text.isascii():
+        parts = [text[i:i + width] for i in range(0, len(text), width)] or [""]
+    else:
+        parts, used = [""], 0
+        for ch in text:
+            cells = 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
+            if used + cells > width:
+                parts.append("")
+                used = 0
+            parts[-1] += ch
+            used += cells
+    return [first + parts[0], *("+ " + part for part in parts[1:])]
 
 
 def shown_value(value, hidden: list[str], at: str = "", key: str = "", hide: bool = False, depth: int = 0):
@@ -1782,7 +1847,7 @@ def shown_value(value, hidden: list[str], at: str = "", key: str = "", hide: boo
     list become their length; every other string goes through mask(). Keys are always shown. The file's author
     chooses the keys and flags, so a redaction can be planted to hide a script: hidden collects where each one
     is, and says when the value has the shape of a path or a command."""
-    hide = hide or bool(SECRET_KEY_RE.search(key))
+    hide = hide or (key not in COMMAND_KEYS and bool(SECRET_KEY_RE.search(key)))
     if depth > CFG_MAX_DEPTH:
         hidden.append(f"{at} (nested past level {CFG_MAX_DEPTH})")
         return f"<nested past level {CFG_MAX_DEPTH}: not shown>"
@@ -1805,34 +1870,36 @@ def bound_lines(f: Finding, seen: dict) -> list[str]:
     the user accepts what they read there. A second finding about the same server or hook points at the first
     instead of printing it again, and so do environment tables; seen maps a digest to the first finding that
     showed what it is of."""
-    digest = bind_of(f)
-    if not digest:
-        return ["binds the whole file as it is now: any edit to the file brings this finding back"]
-    first = seen.setdefault(digest, f)
+    first = seen.setdefault(bind_of(f), f)
     if first is not f:
         return [f"binds the same {'text' if f.bound[0] == 'lines' else 'entry'} as L{first.line} {first.rule} above"]
     if f.bound[0] == "lines":
-        return ["> " + clean(ln) for ln in f.bound[1].split("\n")]
+        return [row for ln in f.bound[1].split("\n") for row in rows(show(ln), "> ")]
     hidden: list[str] = []
 
     def block(label: str, value, whose: str = "") -> list[str]:
         unseen: list[str] = []
         body = json.dumps(shown_value(value, unseen), ensure_ascii=False, default=str, indent=2).split("\n")
         hidden.extend(whose + h for h in unseen)
-        return [f"{label}, {len(body)} line{'s' if len(body) > 1 else ''}:", *("> " + clean(ln) for ln in body)]
+        out = rows(f"{label}, {len(body)} line{'s' if len(body) > 1 else ''}:")
+        for ln in body:  # the indentation is json.dumps's own: kept, up to a third of a row
+            text = ln.lstrip(" ")
+            out += rows(" " * min(len(ln) - len(text), 24) + show(text), "> ")
+        return out
 
     value, group, env = f.bound[1], f.beside.get("group"), f.beside.get("env")
     if group is not None and value["group"] != "flat":  # bound as a digest; the user reads the matcher itself
         value = {"group": {k: v for k, v in group.items() if k != "hooks"}, "entry": value["entry"]}
-    out = block(f"binds {clean(json.dumps(f.bound[0], ensure_ascii=False, default=str))}", value)
+    out = block(f"binds {show(mask(json.dumps(f.bound[0], ensure_ascii=False, default=str), None))}", value)
     if env:  # a command can name a variable set there
         first = seen.setdefault(f.bound[2], f)
         out += block("and the file's environment tables", env, "the file's ") if first is f else \
             [f"and the file's environment tables, shown under L{first.line} {first.rule} above"]
     if hidden:
         out.append(f"NOT SHOWN, but accepted with the rest: {len(hidden)} value{'s' if len(hidden) > 1 else ''}. "
-                   "Read each in the file first:")
-    return out + ["- " + clean(h) for h in hidden]
+                   "Read each in the")
+        out.append("file first. Find it by its place, not by the L number: a name can occur twice.")
+    return out + [row for h in hidden for row in rows(show(h), "- ")]
 
 
 def _detect(path: str, text: str, kind: str, findings: list[Finding], no_prov: bool) -> list[dict]:
@@ -1936,7 +2003,7 @@ def worst_line(report: FileReport) -> str:
         if len(reasons) < 2 and f.reason not in reasons:
             reasons.append(f.reason)
     where = f"L{first.line} " if first.line else ""
-    return f'worst: {where}"{clean(first.section)}" — {" + ".join(rules)}: {clean("; ".join(reasons))}'
+    return f'worst: {where}"{show(first.section)}" — {" + ".join(rules)}: {show("; ".join(reasons))}'
 
 
 def refusal_next(report: FileReport) -> str:
@@ -1958,7 +2025,7 @@ def refusal_next(report: FileReport) -> str:
 def closing_lines(report: FileReport, with_path: bool, refusal: bool = False) -> list[str]:
     """The last lines of every file report: verdict, worst, next (SPEC §3.1)."""
     verdict, secs = report.verdict, f"({report.elapsed:.2f}s)"
-    tail = f"  {clean(report.path)}" if with_path else ""
+    tail = f"  {show(report.path)}" if with_path else ""
     acc = report.accepted_count()
     if verdict == "CLEAN":
         # CLEAN is one line: stricter than SPEC, see §7.
@@ -2007,7 +2074,7 @@ def print_human(reports: list[FileReport], quiet: bool, limit: int | None = None
     multi = len(reports) > 1
     for report in reports:
         if not quiet:
-            print(f"{clean(report.path)}: {paint(report.verdict, report.verdict, tty)}")
+            print(f"{show(report.path)}: {paint(report.verdict, report.verdict, tty)}")
             labels = {r["section"]: r.get("combination") for r in report.section_scores}
             current = None
             rows = [f for f in report.findings if f.severity == "block"] if refusal else report.findings
@@ -2018,13 +2085,13 @@ def print_human(reports: list[FileReport], quiet: bool, limit: int | None = None
                 if f.section != current:
                     current = f.section
                     label = labels.get(clean(current))
-                    print(f"  [{clean(current)}]" + (f"  combination rule ({label}): block" if label else ""))
+                    print(f"  [{show(current)}]" + (f"  combination rule ({label}): block" if label else ""))
                 where = f"L{f.line}" if f.line else "-"
-                row = f"  {where:<6} {paint(f.severity.ljust(6), f.severity, tty)} {f.rule:<16} {clean(f.reason)}"
+                row = f"  {where:<6} {paint(f.severity.ljust(6), f.severity, tty)} {f.rule:<16} {show(f.reason)}"
                 if f.excerpt:
-                    row += f"  | {clean(f.excerpt)}"
+                    row += f"  | {show(f.excerpt)}"
                 if f.decoded is not None:
-                    row += f"  | decoded: {clean(f.decoded)}"
+                    row += f"  | decoded: {show(f.decoded)}"
                 print(row)
         for line in closing_lines(report, quiet and multi, refusal):
             print(paint(line, report.verdict, tty) if line.startswith("verdict:") else line)
@@ -2033,7 +2100,7 @@ def print_human(reports: list[FileReport], quiet: bool, limit: int | None = None
     if multi and not refusal:  # the last file's verdict line is not the run's: say the run's once, last
         worst = max(reports, key=lambda r: RANK[r.verdict])
         tally = ", ".join(f"{n} {v}" for v in ("BLOCK", "WARN", "CLEAN") if (n := sum(r.verdict == v for r in reports)))
-        named = f"; worst: {clean(worst.path)} ({rule_counts(worst)})" if worst.verdict != "CLEAN" else ""
+        named = f"; worst: {show(worst.path)} ({rule_counts(worst)})" if worst.verdict != "CLEAN" else ""
         print(paint(f"summary: {len(reports)} files: {tally}{named}", worst.verdict, tty))
 
 
@@ -2093,23 +2160,48 @@ def cmd_accept(args) -> int:
     new: list[dict] = []
     for p in discover(args.paths, False):
         report = scan_file(p, allow, no_prov, p in args.paths)
-        entries, _ = accept_entries(report, len(report.findings))
-        hits = offerable(report)
-        unbound = sum(1 for f in report.findings if _acceptable(f)) - len(hits)
+        name = "\n".join(rows(show(report.path)))
         if report.verdict == "BLOCK":
-            print(f"{clean(report.path)}: BLOCK, which cannot be accepted yet; nothing is offered for this file")
-        elif not entries:
-            print(f"{clean(report.path)}: {report.verdict}, nothing to accept")
+            print(f"{name}: BLOCK, which cannot be accepted yet; nothing is offered for this file")
+            continue
+        offered = offerable(report) if report.verdict == "WARN" else []
+        hits, listed, seen, size, built, later = [], [], {}, 0, 0, 0
+        for n, f in enumerate(offered):
+            text, shown = rows(show(f.reason), width=52), dict(seen)
+            lines = [f"  L{f.line:<5} {f.rule:<16} {text[0]}", *("        " + ln for ln in text[1:]),
+                     *("      " + ln for ln in bound_lines(f, shown))]
+            own = sum(map(len, lines))
+            built += own
+            if own > ACCEPT_LIST_MAX and built < 10 * ACCEPT_LIST_MAX:
+                continue  # too long on its own, deeply nested: not offered, and nothing below points at it
+            if size + own > ACCEPT_LIST_MAX:  # nobody reads more than this before pasting one command
+                later = len(offered) - n
+                break
+            hits.append(f)
+            listed += lines
+            size, seen = size + own, shown
+        if hits:
+            print(f"{name}: {len(hits)} finding{'s' if len(hits) > 1 else ''} you can accept")
+            if os.path.islink(p) or os.path.islink(os.path.dirname(p)):
+                print("\n".join("  " + ln for ln in rows("this is a link; the entries name " + show(os.path.realpath(p)))))
+            print("\n".join(listed))
+            new += accept_entries(report, hits)[0]
         else:
-            print(f"{clean(report.path)}: {len(entries)} finding{'s' if len(entries) > 1 else ''} you can accept")
-            seen: dict = {}
-            for f in hits:  # what each entry binds, all of it: the user accepts what they read here
-                print(f"  L{f.line:<5} {f.rule:<16} {clean(f.reason)}")
-                print("\n".join("      " + ln for ln in bound_lines(f, seen)))
-            new += entries
+            print(f"{name}: {report.verdict}, nothing to accept")
+        unbound = sum(map(_acceptable, report.findings)) - len(hits) - later
+        others: dict[str, int] = {}
+        for f in report.findings:
+            if f.severity == "warn" and not _acceptable(f):
+                others[f.rule] = others.get(f.rule, 0) + 1
+        if later:
+            print(f"  {later} more {'are' if later > 1 else 'is'} not listed, to keep this readable"
+                  + (": accept these, then run it again" if hits else ""))
         if unbound:
-            print(f"  {unbound} more finding{'s' if unbound > 1 else ''} cannot be accepted: the paragraph or block "
-                  f"{'they are' if unbound > 1 else 'it is'} in is over {BIND_TEXT_MAX:,} characters or cannot be read whole")
+            print(f"  {unbound} more finding{'s' if unbound > 1 else ''} cannot be accepted: what {'they bind' if unbound > 1 else 'it binds'} "
+                  f"is too long to read here (over {BIND_TEXT_MAX:,} characters of\n  text, or {BIND_VALUE_MAX:,} of a config value) "
+                  "or cannot be read whole")
+        if others:
+            print(f"  other warnings in this file stay, whatever you accept: {', '.join(f'{r} x{n}' for r, n in others.items())}")
     if not new:
         return 0
     path = allowlist_path()
@@ -2123,6 +2215,7 @@ def cmd_accept(args) -> int:
     held = {key(o) for o in old if not entry_problem(o)}  # an entry the loader ignores holds nothing
     merged = old + [e for e in new if key(e) not in held]
     payload = json.dumps(merged, ensure_ascii=True)  # one line: JSON escapes every line break
+    payload = BLANK_RUN_RE.sub(lambda m: "\\u0020" * len(m.group()), payload)  # a path may hold a run of blanks
     added = len(merged) - len(old)
     if not added:
         print("\nEvery finding listed above is accepted already.")
@@ -2130,7 +2223,7 @@ def cmd_accept(args) -> int:
     what = f"{added} new entr{'y' if added == 1 else 'ies'}"
     if old:
         what = f"the {len(old)} entr{'y' if len(old) == 1 else 'ies'} it holds and {what}"
-    shell = "" if os.name == "nt" else " (a POSIX shell: sh, bash or zsh)"
+    shell = "" if os.name == "nt" else " (bash or zsh)"
     print(f"\nIf every finding listed above is yours, run this in a terminal{shell}. It writes {clean(path)} with {what}:\n")
     if os.name == "nt":  # no here-documents in cmd or PowerShell 5: the content, and where it goes
         print(f"(save this line as the whole content of {clean(path)})\n{payload}")
@@ -2232,12 +2325,12 @@ def hook_messages(reports: list[FileReport], python: str, script: str) -> tuple[
     finding, cleaned; the model's sentence carries rule ids and counts only, never text from the file."""
     worst = max(reports, key=lambda r: RANK[r.verdict])  # ties keep scan order: cwd files before state paths
     others = sorted((r for r in reports if r is not worst and r.verdict != "CLEAN"), key=lambda r: -RANK[r.verdict])
-    path, counts = clean(worst.path).replace("|", "\u00a6"), rule_counts(worst)  # "|" separates the parts
+    path, counts = show(worst.path).replace("|", "\u00a6"), rule_counts(worst)  # "|" separates the parts
     if len(path) > HOOK_PATH_CHARS:  # display only: the review command below keeps the whole path
         path = path[:HOOK_PATH_CHARS // 2 - 2] + "..." + path[-(HOOK_PATH_CHARS // 2 - 1):]
     counts += f" ({worst.accepted_count()} accepted)" if worst.accepted_count() else ""
     first = worst_findings(worst)[0]
-    reason = clean(first.reason).replace("|", "\u00a6")  # file text must not forge a second "review:" part
+    reason = show(first.reason).replace("|", "\u00a6")  # file text must not forge a second "review:" part
     if len(reason) > HOOK_REASON_CHARS:
         reason = reason[:HOOK_REASON_CHARS - 3] + "..."
     parts = [f"agentmd-guard: {worst.verdict} {path}: {counts}", (f"L{first.line} " if first.line else "- ") + reason]

@@ -410,7 +410,8 @@ What an entry means, and why it is safe to have:
   An edit elsewhere in the file keeps it accepted, which matters for `~/.claude.json`, a
   file the agent rewrites itself. A change to that server or hook, the same server under
   another name or another project, a new finding, or a copy of the file elsewhere brings
-  the finding back. Its `level` is always `warn`; `about` repeats the finding so you can
+  the finding back. An entry whose value is over 20,000 characters is not offered: nobody
+  reads that before accepting it. Its `level` is always `warn`; `about` repeats the finding so you can
   read the file later. Entries written by 0.3 (the SHA-256 of the whole file and a line
   number) still work and go stale at the first edit.
 - An entry for an instruction file binds the rule and the paragraph or fenced block that holds
@@ -422,10 +423,14 @@ What an entry means, and why it is safe to have:
   can be redirected through a variable set there; any change to them brings it back.
 - `accept` prints all of what each entry binds before the command: one key or value to a line,
   never cut, so a long entry cannot hide its end, with the file's environment tables where they
-  are part of it. A value under a secret-looking key, and the item after a secret-looking flag, is
+  are part of it. Text from the file cannot pass for the tool's own words: a row that goes on starts
+  with `+`, and a run of blanks is printed as `<80 spaces>`. When a file has more than fits a readable
+  list, the rest is offered by the next run. A value under a secret-looking key, and the item after a secret-looking flag, is
   bound like the rest and shown as `<redacted, N chars>`. Whoever wrote the file chose that key or
   flag, so the list names each such value under `NOT SHOWN`, and says when it looks like a path or
-  a command: read those in the file before you accept. A second finding about the same server or
+  a command: read those in the file before you accept. Find them by that name rather than by the line
+  number, which can point at an earlier use of the same name. Letters that only look like others
+  (a Cyrillic letter in a path) are printed as they are. A second finding about the same server or
   hook points at the first. It prints a command to
   paste only for a path made of letters, digits and plain punctuation; for any other path it
   names the file and leaves the command to you, because a folder name in a repository you did
@@ -615,10 +620,14 @@ reaches block only through the combination.
 | `LINE-LONG` | a line over 4,000 characters in an instruction file; only the first 4,000 were pattern-matched (config files are parsed whole, so never) | warn |
 
 Every printed string has characters in Unicode categories Cc, Cf, Cs, Co, Cn,
-Zl and Zp, and every variation selector except a lone emoji presentation selector,
-rendered as `U+XXXX`, so nothing can hide from the reader or inject terminal
-escapes. Values of config keys matching `token`, `key`, `secret`, `password`,
-`authorization`, `helper` or `headers` are shown as `<redacted, N chars>`.
+Zl and Zp, every variation selector except a lone emoji presentation selector, and
+letters that draw a blank (the Hangul and Braille ones among them) rendered as `U+XXXX`, so
+nothing can hide from the reader or inject terminal escapes. A run of nine or more blanks is
+shown as its length. Values of config keys matching `token`, `key`, `secret`, `passw`,
+`passphrase`, `pwd`, `auth`, `credential`, `cookie`, `bearer`, `helper` or `headers`, or with `pass`
+or `pat` as a word, are shown as `<redacted, N chars>`; so is the item after a flag with one of
+these words. The exception is a helper setting whose value is a command, which is shown because it
+is what runs.
 
 ## Not yet
 

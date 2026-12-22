@@ -38,7 +38,8 @@ payloads or working bypasses in public issues.
   content, or that gets a file failing those conditions read, is in scope. An earlier agent
   session writing the allowlist itself is the stated limit of the design, not a bypass: that is
   why an entry can never silence a block.
-- A secret printed from a config file: a value under a secret-looking key, URL credentials, the
+- A secret printed from a config file: a value under a secret-looking key (the list is in README;
+  a helper setting that holds a command is shown on purpose), URL credentials, the
   argument after a secret-looking flag, or a well-known token prefix, in any output including
   the hook's SessionStart line.
 

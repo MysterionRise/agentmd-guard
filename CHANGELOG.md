@@ -18,7 +18,11 @@ Rule ids are named, never their trigger phrases: see `docs/rules.md` for those.
 - `accept` printed a secret when it sat inside the entry it listed: a value under a secret-looking
   key (a server's `env` or `headers`), or the item after a secret-looking flag in an argument list.
   Only URL credentials and well-known token prefixes were replaced there. Both are now shown as
-  `<redacted, N chars>`, as in every other output. The text went to the terminal that ran `accept`, and into the transcript
+  `<redacted, N chars>`, as in every other output. More shapes count as secrets now, there and in
+  every reason: URL credentials without a user name or with an `@` or `/` in the password, a token
+  alone before the host, the scheme and value after an authorization name, a value with spaces after
+  a secret-looking flag, a name and value inside a JSON string, more key names, and the token prefixes
+  of GitLab, Stripe, npm and Hugging Face. The text went to the terminal that ran `accept`, and into the transcript
   when an agent session ran it. In `accept` since 0.4.0.
 
 ### Fixed
@@ -34,7 +38,17 @@ Rule ids are named, never their trigger phrases: see `docs/rules.md` for those.
 - Whoever writes a config file picks its keys and flags, so a script path could be put behind a
   secret-looking one and be listed as redacted. The list now ends with every value it did not show,
   by its place in the entry, and says when one looks like a path or a command. Found, like the line
-  above, in the red-team round before this release.
+  above and those below, in the red-team round before this release.
+- Text from a file could pass for this tool's own words in a terminal: a long run of blanks pushed it to
+  the start of a wrapped line, where it could imitate the command to paste. In the `accept` list every
+  row now fits 80 columns and starts with a mark, and `accept`, `scan` and the hook print a long run of
+  blanks as its length. Letters that draw a blank are printed as `U+XXXX`.
+- `accept` offered what nobody could read: a config value of any size (a small planted file printed 120
+  MB), or, when a value could not be bound, the whole file without showing it. A value over 20,000
+  characters, or one that cannot be bound, is not offered, and an entry for one written by 0.4.0 or
+  0.4.1 no longer matches. A long list is offered in parts.
+- `accept` shows a helper setting that holds a command instead of redacting it, names the warnings in
+  the file that no entry covers, and says when the path is a link.
 - In the same list, a second finding about one server or hook (`CFG-MCP` and `CFG-MCP-UNPINNED`
   on an unpinned runner) points at the first instead of printing the entry again, and an entry
   bound to the whole file says so.
