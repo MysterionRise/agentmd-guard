@@ -2,7 +2,7 @@
 # one standard-library file; there is nothing to install.
 [project]
 name = "agentmd-guard"
-version = "0.4.1"
+version = "0.4.2"
 description = "Pre-flight scanner for agent instruction and config files (AGENTS.md, CLAUDE.md, .mcp.json, ...)"
 requires-python = ">=3.11"
 dependencies = []

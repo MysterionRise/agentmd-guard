@@ -6,6 +6,13 @@ Rule ids are named, never their trigger phrases: see `docs/rules.md` for those.
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-22
+
+The list `accept` prints is what you decide from, so it had a red-team round of its own. It now shows
+all of what an entry binds, says what it leaves out, and cannot be made to speak for the tool. The same
+round closed a way to hide a hook command and a way to make a small config time the hook out. An entry
+you accepted with 0.4.0 or 0.4.1 stays valid unless its value is over 20,000 characters.
+
 ### Security
 
 - `CFG-HOOK`: a hook command written beside a nested `hooks` list in the same group was not judged. A
@@ -22,8 +29,8 @@ Rule ids are named, never their trigger phrases: see `docs/rules.md` for those.
   every reason: URL credentials without a user name or with an `@` or `/` in the password, a token
   alone before the host, the scheme and value after an authorization name, a value with spaces after
   a secret-looking flag, a name and value inside a JSON string, more key names, and the token prefixes
-  of GitLab, Stripe, npm and Hugging Face. The text went to the terminal that ran `accept`, and into the transcript
-  when an agent session ran it. In `accept` since 0.4.0.
+  of GitLab, Stripe, npm and Hugging Face. The text went to the terminal that ran `accept`, and into
+  the transcript when an agent session ran it. In `accept` since 0.4.0.
 
 ### Fixed
 
