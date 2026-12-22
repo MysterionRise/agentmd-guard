@@ -24,6 +24,7 @@ import contextlib
 import dataclasses
 import datetime
 import difflib
+import gc
 import hashlib
 import itertools
 import json
@@ -1670,7 +1671,7 @@ ACCEPT_SHOWN = 20  # entries printed on the accept: line
 HEX64 = re.compile(r"[0-9a-f]{64}")
 BIND_TEXT_MAX = 4000  # a prose unit longer than this is not offered: the user could not read what they accept
 BIND_VALUE_MAX = 20_000  # the same for a config value, as JSON (the longest real one measured has 1,600 characters)
-HASH_MAX = 8_000_000  # characters of config values hashed for one file
+HASH_MAX = 2_000_000  # characters of config values hashed for one file
 ACCEPT_LIST_MAX = 60_000  # characters accept prints about one file; what is left is offered by the next run
 
 
@@ -2808,4 +2809,5 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    gc.set_threshold(200_000, 20, 20)  # one short run: the default walks a big parsed config again and again (a fifth of the time)
     sys.exit(main())

@@ -19,6 +19,7 @@ ALLOWED_MODULES = {
     "argparse", "base64", "binascii", "bisect", "contextlib", "dataclasses", "datetime",
     "difflib", "json", "os", "re", "stat", "sys", "tempfile", "time", "tomllib", "unicodedata",
     "hashlib",  # --version hashes the script's own bytes; never scanned content
+    "gc",  # how often memory is swept, for the scan budget; nothing else
     "itertools", "operator",  # accumulate/add: line offsets without a Python loop over two million lines
     "shlex",  # quotes the paths in the copy-paste commands the hook prints; never runs anything
     "pwd",  # the account's home folder for the hook, so $HOME cannot move the allowlist; a lookup, nothing is run

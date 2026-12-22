@@ -50,7 +50,7 @@ Downloads, Desktop or a temp folder.
 mkdir -p ~/bin && cd ~/bin
 curl -fsSLO https://github.com/MysterionRise/agentmd-guard/releases/download/v0.4.2/agentmd_guard.py
 # the SHA-256 of this release's scanner; Linux (coreutils): sha256sum -c
-echo "8e7db34219c0158947aef94822f6ca7bd3523721c8b7534225ebb31f0dbbdc73  agentmd_guard.py" | shasum -a 256 -c
+echo "4ec6441c8f7e9bd7a6b41c42ba4026eb9c4db056a01a35751c5fab6a817c4b46  agentmd_guard.py" | shasum -a 256 -c
 python3 -I ~/bin/agentmd_guard.py scan ~/path/to/repo
 ```
 
@@ -65,7 +65,7 @@ Windows, PowerShell (`py` is the Python launcher that comes with python.org inst
 $v = "v0.4.2"; $base = "https://github.com/MysterionRise/agentmd-guard/releases/download/$v"
 Invoke-WebRequest "$base/agentmd_guard.py" -OutFile agentmd_guard.py
 # must print True: the SHA-256 of this release's scanner
-(Get-FileHash agentmd_guard.py -Algorithm SHA256).Hash.ToLower() -eq "8e7db34219c0158947aef94822f6ca7bd3523721c8b7534225ebb31f0dbbdc73"
+(Get-FileHash agentmd_guard.py -Algorithm SHA256).Hash.ToLower() -eq "4ec6441c8f7e9bd7a6b41c42ba4026eb9c4db056a01a35751c5fab6a817c4b46"
 py -3.12 -I agentmd_guard.py scan .
 ```
 
@@ -197,7 +197,7 @@ jobs:
       - name: Fetch the scanner at a pinned release and verify it
         run: |
           curl -fsSLO https://github.com/MysterionRise/agentmd-guard/releases/download/v0.4.2/agentmd_guard.py
-          echo "8e7db34219c0158947aef94822f6ca7bd3523721c8b7534225ebb31f0dbbdc73  agentmd_guard.py" | sha256sum -c -
+          echo "4ec6441c8f7e9bd7a6b41c42ba4026eb9c4db056a01a35751c5fab6a817c4b46  agentmd_guard.py" | sha256sum -c -
       - name: Scan
         run: python3 -I agentmd_guard.py scan . --fail-on block
 ```
