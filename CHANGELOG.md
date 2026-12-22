@@ -32,6 +32,15 @@ Rule ids are named, never their trigger phrases: see `docs/rules.md` for those.
   on an unpinned runner) points at the first instead of printing the entry again, and an entry
   bound to the whole file says so.
 
+### Changed
+
+- README: product names as they are in December 2026. Cursor is Grok Build (its `.cursor/` files keep
+  their names), the Codex desktop app is part of the ChatGPT desktop app, and Antigravity CLI has
+  taken over from Gemini CLI except for enterprise accounts and paid API keys. It also says that Grok Build and Devin load hooks
+  from Claude Code's settings file, which is not tested with this tool.
+- README: the shell function that scans before it starts an agent is called `guarded`. Its old name,
+  `agent`, is also the name of a command that Cursor installs, which the function replaced.
+
 ## [0.4.1] - 2026-12-21
 
 No change to what the scanner reports: the file differs from 0.4.0 in its version only. This is

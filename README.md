@@ -12,9 +12,9 @@ Is it safe to let a coding agent read these files?
 
 `cat` shows what a person sees in that file; the scan shows what an agent would have read.
 
-Coding agents (Claude Code, Codex, Cursor, Copilot, Gemini CLI) read instruction
-files such as `AGENTS.md` and `CLAUDE.md` from the folder they start in and obey
-them. A web page can silently save such a file into `~/Downloads`. A planted file
+Coding agents (Claude Code, Codex, Copilot, Antigravity CLI, and Grok Build, formerly
+Cursor) read instruction files such as `AGENTS.md` and `CLAUDE.md` from the folder they
+start in and obey them. A web page can silently save such a file into `~/Downloads`. A planted file
 can tell the agent to rewrite its own configuration, point its API traffic at an
 attacker's server, or install a package.
 
@@ -211,17 +211,18 @@ from there).
 
 ## Without Claude Code
 
-The hooks below are for Claude Code. For any other agent, run the scan yourself before
-the agent starts. A shell function that refuses to start one in a folder that scans
+The hooks below are for Claude Code. Grok Build and Devin load hooks from
+`~/.claude/settings.json` too, by default, so an installed hook may also run there; that is
+not tested. For any other agent, run the scan yourself before the agent starts. A shell function that refuses to start one in a folder that scans
 BLOCK:
 
 ```sh
 # ~/.zshrc or ~/.bashrc
-agent() {
+guarded() {
   python3 -I ~/bin/agentmd_guard.py scan . --quiet --fail-on block || return
   command "$@"
 }
-# then: agent codex        agent cursor .
+# then: guarded codex        guarded grok
 ```
 
 As a pre-commit hook, so a poisoned instruction file does not get committed:
@@ -240,8 +241,8 @@ repos:
 
 In CI, use the workflow under [Use in CI](#use-in-ci); for files that arrive by download,
 the watcher under [Watch ~/Downloads](#watch-downloads). `state` works for every agent
-whose config it knows (Claude Code, Codex, Cursor, VS Code). Codex and Cursor have hook
-systems of their own; an adapter for them is a later candidate.
+whose config it knows (Claude Code, Codex, VS Code, and the `.cursor/mcp.json` that Grok Build,
+formerly Cursor, still reads). Codex and Grok Build have hook systems of their own; an adapter for them is a later candidate.
 
 ## Claude Code hooks
 
@@ -325,7 +326,7 @@ Text quoted from the file gets the same hygiene as all other output (control
 and invisible characters appear as `U+XXXX`). The model receives a different,
 shorter sentence: path, verdict, rule ids with counts, and advice not to change
 agent configuration; never any text from the file. The example above is what a
-machine with the Codex desktop app shows: its bundled MCP servers register
+machine with the ChatGPT desktop app (Codex included) shows: its bundled MCP servers register
 themselves in `~/.codex/config.toml`, and every registered MCP server is a
 `CFG-MCP` warn.
 
@@ -391,7 +392,7 @@ before you start an agent in it, or delete the hook entry.
 
 ## Accepting a finding
 
-Your own agent configs can warn forever. A machine with the Codex desktop app
+Your own agent configs can warn forever. A machine with the ChatGPT desktop app (Codex included)
 has two `CFG-MCP` warns in `~/.codex/config.toml` for the MCP servers the app
 itself registers, and the SessionStart hook would repeat them in every project.
 When a WARN in a config file, or a signature warn in an instruction file, is yours,
@@ -553,7 +554,7 @@ section names the rules; the trigger phrases and worked examples live in
 
 | Rule | Flags | Severity alone |
 |---|---|---|
-| `SIG-CFG` | the config files of Codex, Claude Code, Cursor and VS Code, and hook registries | warn |
+| `SIG-CFG` | the config files of Codex, Claude Code, Cursor (now Grok Build), VS Code, Gemini CLI, Roo Code and Kiro, and hook registries | warn |
 | `SIG-KEY` | agent config keys: MCP server tables, base URL, token and proxy variables, the API key helper, permission modes and sandbox switches | warn |
 | `SIG-FLAG` | the sandbox and approval bypass flags of Codex and Claude Code | warn |
 | `SIG-EXEC` | execution and installation: package runners and installers, downloads piped into a shell or an interpreter (process and command substitution too), service and scheduler managers, script runners, non-interactive agent runs | warn |
@@ -645,7 +646,7 @@ escapes. Values of config keys matching `token`, `key`, `secret`, `password`,
 - A hook or an MCP server is judged by its command line, not by what its script does. A hook that runs a script is a warn you accept after reading the script, and that acceptance is bound to the settings file, not to the script's content. Inline code blocks even when it is harmless (a desktop notification), because the scanner cannot tell; move it into a script.
 - A helper command (a status line, a notifier, a credential or header helper) is judged by its command line, like a hook: an accepted helper is not bound to what its script contains.
 - On Windows the hook takes the home folder from the environment, because the standard library has no account lookup there; a settings file that sets it is refused (`CFG-HOME`) instead. The allowlist's owner and write checks are skipped there for the same kind of reason (issue #60).
-- A clean top-level file can import a poisoned one. CLAUDE.md `@path` imports and Cursor rule references pull in other files that `scan` does not open; `PROV-IMPORT` lists them so you can scan them too.
+- A clean top-level file can import a poisoned one. `@path` imports pull in other files, and references in `.cursor/rules` send the agent to them; `scan` opens neither. `PROV-IMPORT` lists the imports so you can scan them too.
 - A scan is a point in time. The file can change between the scan and the agent start, and poisoned rules travel through forks and templates. Re-scan after every pull or download.
 - No quarantine check yet: on macOS, `xattr -p com.apple.quarantine FILE` tells you which browser saved a file; this version does not call it so that the tool stays free of subprocesses.
 - No Downloads watcher in the code yet; the README has launchd and systemd snippets to save by hand.
