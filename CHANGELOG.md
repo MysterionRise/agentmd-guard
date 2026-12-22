@@ -8,6 +8,13 @@ Rule ids are named, never their trigger phrases: see `docs/rules.md` for those.
 
 ### Security
 
+- `CFG-HOOK`: a hook command written beside a nested `hooks` list in the same group was not judged. A
+  command that is a block on its own was a warn naming only the nested hook, and with an empty list the
+  file was CLEAN. Both are judged now, whichever of the two a host runs.
+- A planted config of a few hundred kilobytes took ten seconds or more to scan, twice the hook's
+  timeout: thousands of servers or hooks sharing one name or command, commands written with escapes, or a
+  very long key above a long list. The time now grows with the size of the file, and 2 MB of each is
+  within the scan budget in SECURITY.md. Both were found in the red-team round before this release.
 - `accept` printed a secret when it sat inside the entry it listed: a value under a secret-looking
   key (a server's `env` or `headers`), or the item after a secret-looking flag in an argument list.
   Only URL credentials and well-known token prefixes were replaced there. Both are now shown as

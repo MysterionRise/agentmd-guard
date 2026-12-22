@@ -592,8 +592,11 @@ class Doc:
         self._spans: dict[int, tuple[list[int], list[int]]] = {}
         self._urls: dict[int, tuple[list[int], list[int]]] = {}
         self.keys: dict[str, int] | None = None  # config key -> offset, built on first use by _line_of
+        self.as_key: dict[str, list[int]] = {}  # name -> its offsets as a key, filled per name by _line_of
+        self.last_copy: dict[tuple[str, int], int] = {}  # (name, index) -> offset of its last copy in that object
         self.cursor = 0  # offset of the last config finding: lookups come in document order
         self.last_needle = ""  # the text that lookup was for
+        self.misses = 0  # lookups of a value that is not in the text as written
         self._plain: dict[int, bool] = {}
         # Structure from the two whole-text regexes: Python touches fences, headings and paragraphs,
         # never every line (2 MB of bare newlines is two million lines, and the hook has seconds).
@@ -1141,20 +1144,28 @@ def _line_of(doc: Doc, needle: str) -> int:
             doc.keys.setdefault(m.group(1), []).append(m.start(1))
     offs = doc.keys.get(needle)
     if offs is None:  # values and dotted names: a forward search, so 20,000 hooks stay one pass over the file
-        off = doc.text.find(needle, doc.cursor + (doc.last_needle == needle))
-        off = off if off >= 0 else doc.text.find(needle)
+        # A value written with escapes is not in the text as such, and each miss costs a pass over the file: after
+        # a hundred of them the search only looks a little way ahead of the last finding.
+        start = doc.cursor + (doc.last_needle == needle)
+        off = doc.text.find(needle, start, len(doc.text) if doc.misses < 100 else start + 2_048)
+        if off < 0 and doc.misses < 100:
+            off = doc.text.find(needle)
         if off < 0:
+            doc.misses += 1
             return 0
         doc.cursor, doc.last_needle = off, needle
         return doc.line_of_offset(off)
-    as_key = [o for o in offs if KEY_AFTER_RE.match(doc.text, o + len(needle))] or offs  # "fetch": not ["fetch"]
+    if needle not in doc.as_key:  # once per name: thousands of servers can share one
+        doc.as_key[needle] = [o for o in offs if KEY_AFTER_RE.match(doc.text, o + len(needle))] or offs  # not ["fetch"]
+    as_key = doc.as_key[needle]
     k = (bisect.bisect_right if doc.last_needle == needle else bisect.bisect_left)(as_key, doc.cursor)
-    later = as_key[k:] or as_key
-    off = later[0]
-    for nxt in later[1:]:
-        if not _same_object(doc.text, off, nxt):
-            break
-        off = nxt
+    k = k if k < len(as_key) else 0
+    if (needle, k) not in doc.last_copy:
+        last = k
+        while last + 1 < len(as_key) and _same_object(doc.text, as_key[last], as_key[last + 1]):
+            last += 1
+        doc.last_copy[needle, k] = as_key[last]
+    off = doc.last_copy[needle, k]
     doc.cursor, doc.last_needle = off, needle
     return doc.line_of_offset(off)
 
@@ -1330,16 +1341,21 @@ def _check_hooks(hooks: dict, doc: Doc, out: list[Finding], keys: list) -> None:
     project, script, memo, groups_seen = _project_of(doc), os.path.realpath(__file__), {}, {}
     for event, matchers in hooks.items():
         for matcher in (matchers if isinstance(matchers, list) else []):
-            entries = [] if not isinstance(matcher, dict) else matcher["hooks"] if isinstance(matcher.get("hooks"), list) \
-                else [matcher] if HOOK_ENTRY_KEYS & matcher.keys() else []  # the flat layout: the entry sits under the event
-            for entry in (entries if isinstance(entries, list) else []):
+            nested = matcher["hooks"] if isinstance(matcher, dict) and isinstance(matcher.get("hooks"), list) else None
+            # The flat layout: the entry sits under the event. A group can carry a command beside its "hooks"
+            # list as well: which of the two a host runs is its business, so both are judged.
+            flat = isinstance(matcher, dict) and (HOOK_ENTRY_KEYS if nested is None else HOOK_ENTRY_KEYS - {"type"}) & matcher.keys()
+            for entry in ([matcher] if flat else []) + (nested or []):
                 if not isinstance(entry, dict):
                     continue
                 at = [*keys, str(event)]
-                if id(matcher) not in groups_seen:  # the matcher and its siblings, hashed once per group
-                    groups_seen[id(matcher)] = _canon_digest({k: v for k, v in matcher.items() if k != "hooks"}) \
-                        if matcher is not entry else "flat"
-                bound = {"group": groups_seen[id(matcher)], "entry": entry} if groups_seen[id(matcher)] else None
+                if matcher is entry:
+                    group = "flat"
+                else:  # the matcher and its siblings, hashed once per group
+                    if id(matcher) not in groups_seen:
+                        groups_seen[id(matcher)] = _canon_digest({k: v for k, v in matcher.items() if k != "hooks"})
+                    group = groups_seen[id(matcher)]
+                bound = {"group": group, "entry": entry} if group else None
                 args = [str(a) for a in entry["args"]] if isinstance(entry.get("args"), list) else []
                 commands = [(k, entry[k]) for k in HOOK_COMMAND_KEYS if isinstance(entry.get(k), str) and entry[k].strip()]
                 if _own_entry(entry, script):
@@ -1437,7 +1453,9 @@ def _config_findings(data, doc: Doc) -> list[Finding]:
         return out
     capped: list = []
     for keys, value in _walk(data, capped):
-        key, dotted = keys[-1], ".".join(keys)  # line lookup only when a finding is made
+        # Line lookup only when a finding is made. A key of a megabyte above a long
+        # list must not be joined again for every item; no name checked here is near 200 characters long.
+        key, dotted = keys[-1], ".".join(keys if sum(map(len, keys)) < 2000 else [k[:200] for k in keys])
         # Claude Code's env block, or the variables Codex sets for every command it runs
         in_env = len(keys) == (2 if keys[0] == "env" else 3 if tuple(keys[:2]) == ("shell_environment_policy", "set") else 0)
         if isinstance(value, dict) and (key in ("mcpServers", "mcp_servers") or (key == "servers" and any(

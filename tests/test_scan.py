@@ -10,6 +10,7 @@ to the scanner.
 """
 
 import glob
+import itertools
 import json
 import os
 import re
@@ -266,6 +267,28 @@ class PerformanceTests(ScannerTestCase):
         hooks = ", ".join(f'{{"type": "command", "command": "/opt/h{n}.sh"}}' for n in range(20000))
         code, _ = self.scan_quiet("settings.json", ('{"hooks": {"PreToolUse": [{"matcher": "x", "hooks": [' + hooks + "]}]}}").encode())
         self.assertEqual(code, 1)
+
+
+    def test_perf_config_names_and_commands_that_repeat_or_are_escaped(self):
+        """Red-team round before 0.4.2: every lookup of a line filtered all occurrences of the name again, a value
+        written with escapes was searched for in the whole file, and a long key was joined again for every item
+        under it. 0.35 MB took 10 s, twice the hook's timeout."""
+        def full(units, head, tail):
+            out, size = [], len(head) + len(tail)
+            for unit in units:  # as many as fit in 2 MB
+                size += len(unit) + 1
+                if size > TWO_MB:
+                    return (head + ",".join(out) + tail).encode()
+                out.append(unit)
+        hooks, end = '{"hooks": {"PreToolUse": [{"matcher": "x", "hooks": [', "]}]}}"
+        count = itertools.count
+        for name, payload in (
+                ("mcp.json", full(('"k%d": {"mcpServers": {"s": {"command": "x"}}}' % i for i in count()), "{", "}")),
+                ("settings.json", full(('{"type": "command", "command": "fmt"}' for _ in count()), hooks, end)),
+                ("settings.json", full(('{"type": "command", "command": "a\\u0062 c%d"}' % i for i in count()), hooks, end)),
+                ("mcp.json", b'{"' + b"k" * (TWO_MB // 2) + b'": [' + b",".join([b"1"] * (TWO_MB // 4 - 10)) + b"]}")):
+            with self.subTest(name=name, start=payload[:60]):
+                self.scan_quiet(name, payload)
 
 
 class ByteVariantTests(ScannerTestCase):
