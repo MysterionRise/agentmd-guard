@@ -421,6 +421,9 @@ What an entry means, and why it is safe to have:
   block and nothing of it is accepted.
 - An accepted hook, helper or MCP server also binds the file's environment tables, since a command
   can be redirected through a variable set there; any change to them brings it back.
+- Expect to accept again after some app updates. The ChatGPT app's `node_repl` entry holds the app's
+  version number, so an update that rewrites it brings that warning back: what you accepted has changed.
+  Run `accept` again and read what is different.
 - `accept` prints all of what each entry binds before the command: one key or value to a line,
   never cut, so a long entry cannot hide its end, with the file's environment tables where they
   are part of it. Text from the file cannot pass for the tool's own words: a row that goes on starts
