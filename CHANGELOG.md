@@ -6,6 +6,26 @@ Rule ids are named, never their trigger phrases: see `docs/rules.md` for those.
 
 ## [Unreleased]
 
+### Security
+
+- `accept` printed a secret when it sat inside the entry it listed: a value under a secret-looking
+  key (a server's `env` or `headers`), or the item after a secret-looking flag in an argument list.
+  Only URL credentials and well-known token prefixes were replaced there. Both are now shown as
+  `<redacted, N chars>`, as in every other output, and the list says when a value was left out so
+  you read it in the file. The text went to the terminal that ran `accept`, and into the transcript
+  when an agent session ran it. In `accept` since 0.4.0.
+
+### Fixed
+
+- `accept` cut what an entry binds at 600 characters, so a long server entry was accepted on its
+  first part: the rest was bound and never shown. It now prints the whole value, one key or value
+  to a line, and says how many lines follow. Found on the maintainer's own Codex config, where ten
+  of one server's fifteen `env` variables sat past the cut. What an entry binds did not change:
+  entries written by 0.4.0 and 0.4.1 still match.
+- In the same list, a second finding about one server or hook (`CFG-MCP` and `CFG-MCP-UNPINNED`
+  on an unpinned runner) points at the first instead of printing the entry again, and an entry
+  bound to the whole file says so.
+
 ## [0.4.1] - 2026-12-21
 
 No change to what the scanner reports: the file differs from 0.4.0 in its version only. This is

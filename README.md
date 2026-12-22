@@ -419,7 +419,11 @@ What an entry means, and why it is safe to have:
   block and nothing of it is accepted.
 - An accepted hook, helper or MCP server also binds the file's environment tables, since a command
   can be redirected through a variable set there; any change to them brings it back.
-- `accept` prints what each entry binds, in full, before the command. It prints a command to
+- `accept` prints all of what each entry binds before the command: one key or value to a line,
+  never cut, so a long entry cannot hide its end. A value under a secret-looking key, and the
+  item after a secret-looking flag, is bound like the rest and shown as `<redacted, N chars>`;
+  the list says when that happened, and that value is yours to read in the file. A second
+  finding about the same server or hook points at the first. It prints a command to
   paste only for a path made of letters, digits and plain punctuation; for any other path it
   names the file and leaves the command to you, because a folder name in a repository you did
   not write is the writer's choice.

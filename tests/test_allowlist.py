@@ -122,6 +122,61 @@ class AllowlistTests(unittest.TestCase):
         self.assertEqual(clean_rep.verdict, "CLEAN")
         self.assertFalse([ln for ln in guard.closing_lines(clean_rep, False) if ln.startswith("accept:")])
 
+    def test_accept_prints_all_of_what_an_entry_binds_and_none_of_its_secrets(self):
+        """accept cut a bound value at 600 characters, so a server with a long env was accepted on a part of it:
+        the user's own node_repl entry hid ten of its fifteen variables, and a planted one could put what
+        matters behind harmless padding. It also printed a value under a secret-looking key, and the item after
+        a secret-looking flag, whenever they sat in JSON form (SECURITY.md puts that in scope). Now: every key
+        and value on its own line, never cut; secrets as their length, with a line saying so; the same server
+        under a second rule points at the first; and the digests an entry carries are what they were."""
+        env = {f"PAD_{i:02d}": "v" * 40 for i in range(20)}  # about 1,000 characters before the last two keys
+        env |= {"MY_API_KEY": "hunter2hunter2", "ZZ_LAST": "tail-value-seen"}
+        spec = {"command": "npx", "args": ["some-server", "--api-key", "argsecret12345", "--port", "8080"], "env": env,
+                "headers": {"Authorization": "Bearer abc.def.ghi", "X-Odd‮": "plain"}}
+        data = json.dumps({"mcpServers": {"srv": spec}}).encode("utf-8") + b"\n"
+        before = self.bound(data)
+        self.assertEqual([e["rule"] for e in before], ["CFG-MCP", "CFG-MCP-UNPINNED"])
+        code, out, payload = self.run_accept(self.settings)
+        self.assertEqual(code, 0)
+        shown = [ln[8:] for ln in out.splitlines() if ln.startswith("      > ")]
+        self.assertEqual(shown[0], "{")
+        self.assertIn('    "ZZ_LAST": "tail-value-seen"', shown)
+        self.assertEqual(sum(1 for ln in shown if '"PAD_' in ln), 20)
+        self.assertNotIn("more characters", out)
+        self.assertIn(f'      binds ["mcpServers", "srv"], {len(shown)} lines:', out.splitlines())
+        for secret in ("hunter2hunter2", "argsecret12345", "abc.def.ghi"):
+            self.assertNotIn(secret, out.split("\n\n")[0], "printed by the list of what is bound")
+        self.assertIn('    "MY_API_KEY": "<redacted, 14 chars>",', shown)
+        self.assertIn('    "<redacted, 14 chars>",', shown)  # the item after --api-key; --port keeps its value
+        self.assertIn('    "8080"', shown)
+        self.assertIn('    "Authorization": "<redacted, 18 chars>",', shown)
+        self.assertIn('    "X-OddU+202E": "<redacted, 5 chars>"', shown)  # under headers; the hidden character is named
+        self.assertEqual(out.count("a <redacted> value is bound like the rest and is not printed"), 1)
+        self.assertEqual(out.count("      binds the same entry as L1 CFG-MCP above"), 1)  # CFG-MCP-UNPINNED
+        self.assertEqual(json.loads(payload), before, "what is shown changed; what is bound did not")
+        self.assertEqual(self.verdict_with(json.loads(payload), data), "CLEAN")
+        env["ZZ_LAST"] = "tail-value-changed"  # the part that used to be cut off is bound like the rest
+        changed = json.dumps({"mcpServers": {"srv": spec}}).encode("utf-8") + b"\n"
+        self.assertEqual(self.verdict_with(json.loads(payload), changed), "WARN")
+
+    def test_what_accept_shows_for_a_plain_value_a_file_bound_entry_and_a_deep_one(self):
+        def lines(bound):
+            f = guard.Finding("CFG-BYPASS", "warn", 3, 0, "(top)", "reason", "")
+            f.bound = bound
+            return guard.bound_lines(f, {})
+        self.assertEqual(lines([["permissions", "allow", 0], "Bash(npm run *)"]),
+                         ['binds ["permissions", "allow", 0], 1 line:', '> "Bash(npm run *)"'])
+        self.assertEqual(lines(None), ["binds the whole file as it is now: any edit to the file brings this finding back"])
+        self.assertEqual(lines([["env", "DEPLOY_TOKEN"], "tok"])[1], '> "tok"')  # the key path never hides the value
+        deep = cur = {}
+        for _ in range(guard.CFG_MAX_DEPTH + 40):
+            cur["a"] = {}
+            cur = cur["a"]
+        cur["a"] = "bottom"
+        got = lines([["mcpServers", "deep"], deep])
+        self.assertTrue(any("not shown, read it in the file" in ln for ln in got), got[-3:])
+        self.assertFalse(any("bottom" in ln for ln in got))
+
     def bound(self, data=SETTINGS):
         """The entries the accept: line offers for data written as the settings file."""
         self.write(self.settings, data)

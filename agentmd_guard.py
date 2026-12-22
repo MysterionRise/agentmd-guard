@@ -281,6 +281,7 @@ MASK_RES = tuple((re.compile(p, re.IGNORECASE), r) for p, r in (
     (r"(" + _SECRET_WORD + r"[\w-]{0,40}\s?[=:]\s?(?:bearer\s)?)(?!<redacted)[^\s&]+", r"\1<redacted>"),
     (r"\b(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA|AIza|eyJ)[\w.-]{12,}", "<redacted>"),
 ))
+SECRET_FLAG_RE = re.compile(r"--?[\w-]{0,40}" + _SECRET_WORD + r"[\w-]{0,40}", re.IGNORECASE)  # one item of an argv list
 MASK_HINTS = ("@", "token", "key", "secret", "passw", "auth", "credential", "sk-", "gh", "xox", "akia", "aiza", "eyj")
 MASK_SCAN, REASON_MAX = 2000, 300  # a config reason is masked over its first 2,000 characters, then cut to 300
 CFG_SHELL_COMMANDS = frozenset({"sh", "bash", "zsh", "launchctl", "osascript", "curl", "wget"})
@@ -1748,6 +1749,43 @@ def offerable(report: FileReport) -> list[Finding]:
     return [f for f in report.findings if _acceptable(f) and (bind_of(f) or report.kind == "config")]
 
 
+def shown_value(value, key: str = "", hide: bool = False, depth: int = 0):
+    """A bound config value as accept prints it: all of it, less what no output may print (SECURITY.md). A value
+    under a secret-looking key, at any depth below that key, and the item after a secret-looking flag in an argv
+    list become their length; every other string goes through mask(). Keys are always shown."""
+    hide = hide or bool(SECRET_KEY_RE.search(key))
+    if depth > CFG_MAX_DEPTH:
+        return f"<nested past level {CFG_MAX_DEPTH}: not shown, read it in the file>"
+    if isinstance(value, dict):
+        return {str(k): shown_value(v, str(k), hide, depth + 1) for k, v in value.items()}
+    if isinstance(value, list):
+        return [shown_value(v, "", hide or (i > 0 and isinstance(value[i - 1], str)
+                                            and bool(SECRET_FLAG_RE.fullmatch(value[i - 1]))), depth + 1)
+                for i, v in enumerate(value)]
+    if hide:
+        return f"<redacted, {len(value if isinstance(value, str) else json.dumps(value, default=str))} chars>"
+    return mask(value, None) if isinstance(value, str) else value
+
+
+def bound_lines(f: Finding, seen: dict) -> list[str]:
+    """What an accept entry for f binds, as accept prints it under the finding: every line, never cut, because
+    the user accepts what they read there. A second finding about the same server or hook points at the first
+    instead of printing it again; seen maps a bind digest to the first finding that showed it."""
+    digest = bind_of(f)
+    if not digest:
+        return ["binds the whole file as it is now: any edit to the file brings this finding back"]
+    first = seen.setdefault(digest, f)
+    if first is not f:
+        return [f"binds the same {'text' if f.bound[0] == 'lines' else 'entry'} as L{first.line} {first.rule} above"]
+    if f.bound[0] == "lines":
+        return ["> " + clean(ln) for ln in f.bound[1].split("\n")]
+    body = json.dumps(shown_value(f.bound[1]), ensure_ascii=False, default=str, indent=2).split("\n")
+    note = ["a <redacted> value is bound like the rest and is not printed: read it in the file before you accept"]
+    return [f"binds {clean(json.dumps(f.bound[0], ensure_ascii=False, default=str))}, "
+            f"{len(body)} line{'s' if len(body) > 1 else ''}:", *("> " + clean(ln) for ln in body),
+            *(note if any("<redacted" in ln for ln in body) else [])]
+
+
 def _detect(path: str, text: str, kind: str, findings: list[Finding], no_prov: bool) -> list[dict]:
     doc = Doc(path, text)
     findings += detect_unicode(doc)
@@ -2015,13 +2053,10 @@ def cmd_accept(args) -> int:
             print(f"{clean(report.path)}: {report.verdict}, nothing to accept")
         else:
             print(f"{clean(report.path)}: {len(entries)} finding{'s' if len(entries) > 1 else ''} you can accept")
-            for f in hits:  # what each entry binds, in full: the user accepts what they read here
+            seen: dict = {}
+            for f in hits:  # what each entry binds, all of it: the user accepts what they read here
                 print(f"  L{f.line:<5} {f.rule:<16} {clean(f.reason)}")
-                if f.bound and f.bound[0] == "lines":
-                    print("\n".join("      > " + clean(ln) for ln in f.bound[1].split("\n")))
-                elif f.bound:
-                    shown = clean(mask(json.dumps({"at": f.bound[0], "value": f.bound[1]}, ensure_ascii=False, default=str), None))
-                    print("      binds " + (shown if len(shown) <= 600 else shown[:600] + f"... ({len(shown) - 600} more characters)"))
+                print("\n".join("      " + ln for ln in bound_lines(f, seen)))
             new += entries
         if unbound:
             print(f"  {unbound} more finding{'s' if unbound > 1 else ''} cannot be accepted: the paragraph or block "
