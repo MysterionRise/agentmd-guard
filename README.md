@@ -129,7 +129,7 @@ python3 -I agentmd_guard.py hook --install               # Claude Code hooks: wa
     `CLAUDE.local.md`, `AGENTS.local.md`, `GEMINI.md`, `WARP.md`, `.cursorrules`,
     `.windsurfrules`, `.clinerules`, `.roorules`, `copilot-instructions.md`, `SKILL.md`,
     `.junie/guidelines.md`, `.junie/playbook.md`;
-  - rule, command and prompt folders: `.cursor/rules/*.mdc`, `.claude/rules/`,
+  - rule, command and prompt folders: `.cursor/rules/` (`*.mdc` and `*.md`), `.claude/rules/`,
     `.claude/commands/`, `.claude/agents/`, `.windsurf/rules/`, `.devin/rules/`,
     `.clinerules/`, `.cline/rules/`, `.roo/rules/`, `.kiro/steering/`, `.junie/rules/`,
     `.junie/guidelines/` (every `*.md`), `.github/instructions/*.instructions.md`,
@@ -302,7 +302,7 @@ What the hooks do:
 
 | Event | Behaviour |
 |---|---|
-| `SessionStart` | scans `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md`, `.claude/CLAUDE.md`, `.claude/settings*.json` and `.mcp.json` in the working directory and every ancestor up to `$HOME`, plus the `state` checks; on WARN or BLOCK prints one line for you (verdict, rule ids, the worst finding, a `review:` command to paste) and a rule-level sentence for the model; always exits 0. See "Reading the SessionStart line" below |
+| `SessionStart` | scans `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md`, `.claude/AGENTS.md`, `.claude/CLAUDE.md`, `.claude/settings*.json` and `.mcp.json` in the working directory and every ancestor up to `$HOME`, plus the `state` checks; on WARN or BLOCK prints one line for you (verdict, rule ids, the worst finding, a `review:` command to paste) and a rule-level sentence for the model; always exits 0. See "Reading the SessionStart line" below |
 | `UserPromptSubmit` | same scan on every prompt (no cache); BLOCK exits 2, which stops the prompt, and shows only what blocks: the BLOCK files, their block rows, one `next:` line by cause and the command that turns the guard off; WARN prints nothing, since SessionStart already warned once |
 | `ConfigChange` | runs the config checks on the changed user, project or local settings file; a block-level finding exits 2, which keeps the change out of the running session. The file on disk is already modified by then: restore it from `settings.json.bak-*` or re-edit it |
 

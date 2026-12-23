@@ -142,6 +142,14 @@ class EventTests(Base):
                     os.remove(path)
                     self.assertEqual((code, out, len(ROW.findall(err))), (2, "", 1), err)
 
+    def test_agents_md_inside_the_claude_folder_is_scanned_like_the_one_beside_it(self):
+        """#86: Claude Code loads .claude/AGENTS.md at session start when the project has no CLAUDE.md."""
+        path = self.put(self.proj, ".claude", "AGENTS.md")
+        self.assertEqual([os.path.normpath(p) for p in guard.hook_targets(self.proj)], [path])
+        code, _, err = self.hook(UPS)
+        self.assertEqual(code, 2)
+        self.assertIn("UNI-BIDI", err)
+
     def test_every_state_path_is_scanned_by_the_hook(self):
         for spec in guard.STATE_PATHS:
             with self.subTest(path=spec):

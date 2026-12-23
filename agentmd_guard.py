@@ -345,7 +345,8 @@ SCAN_PARENT_NAMES = frozenset({  # this exact name directly under a folder path 
     (".kiro/settings", "mcp.json"), (".junie", "guidelines.md"), (".junie", "playbook.md"),
 })
 SCAN_FOLDERS = (  # any file with this ending under this folder, nested folders included
-    (".cursor/rules", ".mdc"), (".claude/rules", ".md"), (".claude/commands", ".md"), (".claude/agents", ".md"),
+    (".cursor/rules", ".mdc"), (".cursor/rules", ".md"),  # Grok Build and Devin read the plain .md ones too
+    (".claude/rules", ".md"), (".claude/commands", ".md"), (".claude/agents", ".md"),
     (".github/instructions", ".instructions.md"), (".github/prompts", ".prompt.md"), (".windsurf/rules", ".md"),
     (".clinerules", ".md"), (".cline/rules", ".md"), (".roo/rules", ".md"), (".kiro/steering", ".md"),
     (".devin/rules", ".md"), (".junie/rules", ".md"), (".junie/guidelines", ".md"),
@@ -2241,8 +2242,8 @@ def cmd_accept(args) -> int:
 STATE_PATHS = ("~/.codex/config.toml", "~/.claude/settings.json", "./.claude/settings.json",
                "./.claude/settings.local.json", "~/.claude.json", "./.mcp.json",
                "~/.cursor/mcp.json", "./.cursor/mcp.json", "./.vscode/mcp.json")
-HOOK_FILES = ("AGENTS.md", "CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md", ".claude/settings.json",
-              ".claude/settings.local.json", ".mcp.json")
+HOOK_FILES = ("AGENTS.md", "CLAUDE.md", "CLAUDE.local.md", ".claude/AGENTS.md", ".claude/CLAUDE.md",
+              ".claude/settings.json", ".claude/settings.local.json", ".mcp.json")
 HOOK_BUDGET = 3.0
 # The entries hook --install merges; hooks/claude-settings.hooks.json is the same document (a test keeps
 # them equal). Embedded, so a lone downloaded file can install hooks.

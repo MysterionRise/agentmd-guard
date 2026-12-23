@@ -424,9 +424,11 @@ class DiscoveryTests(Base):
                   "case/Agents.MD", "case/.Claude/Settings.JSON",
                   # sibling locations the same vendor pages name
                   "AGENTS.local.md", ".roorules", ".cline/rules/style.md", ".devin/rules/style.md", ".junie/rules/style.md",
-                  ".junie/guidelines/style.md", ".junie/playbook.md"]
+                  ".junie/guidelines/style.md", ".junie/playbook.md",
+                  # #87: plain Markdown rules, which Grok Build and Devin read beside the .mdc ones
+                  ".cursor/rules/style.md", "pkg/.cursor/rules/deep/more.md"]
         decoys = [".github/instructions/readme.md", ".github/prompts/notes.md", ".claude/notes.md", ".kiro/mcp.json",
-                  ".junie/other.md", ".vscode/settings.json", ".windsurf/style.md", "commands/ship.md", ".roo/rules/x.txt"]
+                  ".junie/other.md", ".cursor/notes.md", ".vscode/settings.json", ".windsurf/style.md", "commands/ship.md", ".roo/rules/x.txt"]
         self.tree(*wanted, *decoys)
         self.assertEqual(self.found(), sorted(wanted))
 

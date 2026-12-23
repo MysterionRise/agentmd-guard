@@ -6,6 +6,14 @@ Rule ids are named, never their trigger phrases: see `docs/rules.md` for those.
 
 ## [Unreleased]
 
+### Added
+
+- The hook reads `.claude/AGENTS.md`, in the working folder and every folder above it like the other
+  names. Claude Code loads it at session start when the project has no `CLAUDE.md`. `scan` found it
+  already (part of #86).
+- `scan` finds plain `*.md` files under `.cursor/rules`, beside the `*.mdc` ones: Grok Build and Devin
+  read both (part of #87).
+
 ## [0.4.2] - 2026-12-22
 
 The list `accept` prints is what you decide from, so it had a red-team round of its own. It now shows
