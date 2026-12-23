@@ -43,7 +43,7 @@ try:
 except ImportError:
     pwd = None
 
-__version__ = "0.4.2"
+__version__ = "0.4.3"
 
 # --- Regex tables (SPEC §4): everything matched lives here; case-insensitive, linear, compiled once ---
 

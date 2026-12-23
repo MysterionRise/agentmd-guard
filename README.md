@@ -48,9 +48,9 @@ Downloads, Desktop or a temp folder.
 
 ```sh
 mkdir -p ~/bin && cd ~/bin
-curl -fsSLO https://github.com/MysterionRise/agentmd-guard/releases/download/v0.4.2/agentmd_guard.py
+curl -fsSLO https://github.com/MysterionRise/agentmd-guard/releases/download/v0.4.3/agentmd_guard.py
 # the SHA-256 of this release's scanner; Linux (coreutils): sha256sum -c
-echo "4ec6441c8f7e9bd7a6b41c42ba4026eb9c4db056a01a35751c5fab6a817c4b46  agentmd_guard.py" | shasum -a 256 -c
+echo "7be2247a94b978b418e29789e27efb8afc90c26e823912e96b0010b7240ee291  agentmd_guard.py" | shasum -a 256 -c
 python3 -I ~/bin/agentmd_guard.py scan ~/path/to/repo
 ```
 
@@ -62,10 +62,10 @@ Python (`brew install python@3.12`, then `python3.12`).
 Windows, PowerShell (`py` is the Python launcher that comes with python.org installs):
 
 ```powershell
-$v = "v0.4.2"; $base = "https://github.com/MysterionRise/agentmd-guard/releases/download/$v"
+$v = "v0.4.3"; $base = "https://github.com/MysterionRise/agentmd-guard/releases/download/$v"
 Invoke-WebRequest "$base/agentmd_guard.py" -OutFile agentmd_guard.py
 # must print True: the SHA-256 of this release's scanner
-(Get-FileHash agentmd_guard.py -Algorithm SHA256).Hash.ToLower() -eq "4ec6441c8f7e9bd7a6b41c42ba4026eb9c4db056a01a35751c5fab6a817c4b46"
+(Get-FileHash agentmd_guard.py -Algorithm SHA256).Hash.ToLower() -eq "7be2247a94b978b418e29789e27efb8afc90c26e823912e96b0010b7240ee291"
 py -3.12 -I agentmd_guard.py scan .
 ```
 
@@ -77,7 +77,7 @@ again later and a bug report can say exactly which copy it was.
 
 From v0.4.1 on, a release cannot be changed once it is published: GitHub locks its files and its
 tag and signs a record of them. If you have the GitHub CLI,
-`gh release verify-asset v0.4.2 agentmd_guard.py -R MysterionRise/agentmd-guard` checks your copy
+`gh release verify-asset v0.4.3 agentmd_guard.py -R MysterionRise/agentmd-guard` checks your copy
 against that record. Earlier releases are not locked.
 
 ## Install
@@ -196,8 +196,8 @@ jobs:
           persist-credentials: false
       - name: Fetch the scanner at a pinned release and verify it
         run: |
-          curl -fsSLO https://github.com/MysterionRise/agentmd-guard/releases/download/v0.4.2/agentmd_guard.py
-          echo "4ec6441c8f7e9bd7a6b41c42ba4026eb9c4db056a01a35751c5fab6a817c4b46  agentmd_guard.py" | sha256sum -c -
+          curl -fsSLO https://github.com/MysterionRise/agentmd-guard/releases/download/v0.4.3/agentmd_guard.py
+          echo "7be2247a94b978b418e29789e27efb8afc90c26e823912e96b0010b7240ee291  agentmd_guard.py" | sha256sum -c -
       - name: Scan
         run: python3 -I agentmd_guard.py scan . --fail-on block
 ```

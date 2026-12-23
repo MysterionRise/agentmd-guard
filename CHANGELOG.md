@@ -6,6 +6,11 @@ Rule ids are named, never their trigger phrases: see `docs/rules.md` for those.
 
 ## [Unreleased]
 
+## [0.4.3] - 2026-12-23
+
+Two places an agent reads that this tool did not look at. Nothing else in the scanner changed, and what
+you accepted stays accepted.
+
 ### Added
 
 - The hook reads `.claude/AGENTS.md`, in the working folder and every folder above it like the other
