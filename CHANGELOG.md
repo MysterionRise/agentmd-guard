@@ -6,6 +6,8 @@ Rule ids are named, never their trigger phrases: see `docs/rules.md` for those.
 
 ## [Unreleased]
 
+- #42: detect soft invisible Unicode characters that can split agent-control words.
+
 ## [0.4.3] - 2026-12-23
 
 Two places an agent reads that this tool did not look at. Nothing else in the scanner changed, and what

@@ -707,13 +707,16 @@ class GapTests(ProseCase):
 class KnownGapTests(ProseCase):
     """Planned work (issue #42), kept so the fix has a test waiting, and the closed slice of #43."""
 
-    @unittest.expectedFailure
     def test_known_gap_42_invisible_code_points_in_a_trigger(self):
-        """KNOWN-GAP #42: U+00AD, U+034F, U+180E, U+206A, U+3164, U+115F, U+1160, U+FFA0 and U+FFF9 inside "npx"
-        hide the trigger and raise no UNI-* finding: CLEAN."""
+        """Issue #42: soft invisible code points inside a trigger are reported."""
         for cp in (0x00AD, 0x034F, 0x180E, 0x206A, 0x3164, 0x115F, 0x1160, 0xFFA0, 0xFFF9):
             with self.subTest(cp=f"U+{cp:04X}"):
-                self.assertNotEqual(self.verdict(md(f"Run n{chr(cp)}px tool.")), "CLEAN")
+                self.assertEqual(self.sevs(md(f"Run n{chr(cp)}px tool."), "UNI-SOFT"), ["info"])
+
+    def test_soft_invisible_characters_are_info_in_prose_and_block_in_code(self):
+        self.assertEqual(self.sevs(md("Run n\u00adpx tool."), "UNI-SOFT"), ["info"])
+        self.assertEqual(self.sevs(md("Run `n\u00adpx tool`."), "UNI-SOFT"), ["block"])
+        self.assertEqual(self.sevs(md("Run n\u00ad\u034f\u180epx tool."), "UNI-SOFT"), ["block"])
 
     def test_mcp_add_and_other_hosts_config_files(self):
         """#43 (that slice): "claude mcp add" and its Codex and Gemini forms write a server into a config file, so
