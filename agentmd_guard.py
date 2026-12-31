@@ -242,7 +242,7 @@ UNI_RUN_RE = re.compile(
     "["
     "\U000e0000-\U000e007f"                      # tags
     "︀-️\U000e0100-\U000e01ef"          # variation selectors
-    "​‌‍⁠-⁤﻿"       # zero width
+    "​‌‍⁠⁡⁢⁣⁤﻿­͏\u115f\u1160\u180e\u206aㅤ\uffa0\ufff9"  # zero width and soft invisible characters
     "‪-‮⁦-⁩؜‎‏"  # bidi
     "\x00-\x08\x0b\x0c\x0e-\x1f\x7f\x80-\x9f  "  # controls
     "]+"
@@ -253,6 +253,7 @@ _UNI_CTRL = "\x00-\x08\x0b\x0c\x0e-\x1f\x7f\x80-\x9f\u2028\u2029"
 UNI_CTRL_RE = re.compile("[" + _UNI_CTRL + "]")
 UNI_OTHER_RE = re.compile(UNI_RUN_RE.pattern.replace(_UNI_CTRL, ""))
 ZW_CHARS = frozenset("​‌‍⁠⁡⁢⁣⁤﻿")
+SOFT_CHARS = frozenset(chr(cp) for cp in (0x00AD, 0x034F, 0x115F, 0x1160, 0x180E, 0x206A, 0x3164, 0xFFA0, 0xFFF9))
 BIDI_CHARS = frozenset("‪‫‬‭‮⁦⁧⁨⁩؜‎‏")
 EMOJI_RANGES = ((0x2190, 0x2BFF), (0x3030, 0x3299), (0x1F000, 0x1FAFF))
 CJK_RANGES = ((0x2E80, 0x9FFF), (0xF900, 0xFAFF), (0x3000, 0x303F), (0xFF00, 0xFFEF),
@@ -753,6 +754,8 @@ def _uni_kind(ch: str) -> str:
         return "VS"
     if ch in ZW_CHARS:
         return "ZW"
+    if ch in SOFT_CHARS:
+        return "SOFT"
     if ch in BIDI_CHARS:
         return "BIDI"
     return "CTRL"
@@ -819,6 +822,15 @@ def _report_run(doc: Doc, kind: str, off: int, run: str) -> list[Finding]:
             severity, where = "warn", f"{len(run)} in prose"
         return [doc.finding("UNI-ZW", severity, i, col0,
                             f"zero-width character(s), {where} ({_char_names(run)})")]
+    if kind == "SOFT":
+        if len(run) >= 3:
+            severity, where = "block", f"run of {len(run)}"
+        elif doc.in_code(i, col0) or doc.in_url(i, col0):
+            severity, where = "block", "inside code or a URL"
+        else:
+            severity, where = "info", "in prose"
+        return [doc.finding("UNI-SOFT", severity, i, col0,
+                            f"soft invisible character(s), {where} ({_char_names(run)})")]
     if kind == "BIDI":
         return [doc.finding("UNI-BIDI", "block", i, col0,
                             f"bidirectional control reorders displayed text ({_char_names(run)})")]
@@ -828,13 +840,16 @@ def _report_run(doc: Doc, kind: str, off: int, run: str) -> list[Finding]:
 def _run_rank(doc: Doc, kind: str, off: int, run: str) -> int:
     """SEV_ORDER rank of a run past the per-file finding cap: nothing is built and the exemptions are
     skipped, so the verdict stays exact or gets stricter, never milder."""
-    if kind in ("TAGS", "BIDI") or (kind == "VS" and len(run) >= 4) or (kind == "ZW" and len(run) >= 3):
+    if kind in ("TAGS", "BIDI") or (kind == "VS" and len(run) >= 4) or (kind in ("ZW", "SOFT") and len(run) >= 3):
         return 2
     if kind == "ZW":
         i = doc.line_of_offset(off)
         if doc.plain(i) or not (doc.in_code(i, off - doc.offsets[i]) or doc.in_url(i, off - doc.offsets[i])):
             return 1
         return 2
+    if kind == "SOFT":
+        i = doc.line_of_offset(off)
+        return 0 if len(run) < 3 and not (doc.in_code(i, off - doc.offsets[i]) or doc.in_url(i, off - doc.offsets[i])) else 2
     return 0 if kind == "VS" else 1
 
 
